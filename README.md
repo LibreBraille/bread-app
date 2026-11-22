@@ -1,0 +1,65 @@
+# bread-app
+
+Safe Rust for the **Bread SDK**: apps on HumanWare braille readers (NLS eReader 3.1.0, Braille
+Reader 2.6.0) through Cellshock's `libbread-app.so`. Built on
+[bread-sys](https://github.com/LibreBraille/bread-sys); screens composed from these pieces come in
+`bread-ui`.
+
+- **`App`**: the open app, one per process. It can't leave the thread that opened it (it is
+  neither `Send` nor `Sync`), and dropping it closes it with the firmware's handshake. Its methods
+  cover:
+  - the screen stack: lists, dialogs (messages, questions, choices, value dialogs, forms, the
+    editor, the document reader, wait screens) and surfaces;
+  - list rows and widgets (toggles, inline text fields, choices, status and progress rows);
+  - drawing surfaces with `Frame` (translated text, panning, a cursor, a dot overlay);
+  - speech, toasts, and the firmware's translations.
+
+  Labels take plain text or a firmware message id (`bread_app::text::CLOSE` and the rest), which
+  the firmware shows and speaks in the device's language. Failures are `Result`s carrying the
+  runtime's message.
+- **`Event`** (widget screens: activated, back, closed, answered, focused, menu) and **`Input`**
+  (surfaces: commands, typed text, routing keys, raw keys, and `State`, meaning "draw the top
+  surface again").
+- **`Loop`**: runs the app with one-shot and repeating timers and watched file descriptors, and
+  calls one function with each `Wake`. Keys arrive in order and in batches; a state change ends a
+  batch, so the app redraws before the next key.
+
+```rust
+let app = App::open(&Options { name, service, activity, width: None, widgets: true })?;
+let mut lp = Loop::new(app);
+lp.app().rows(ROOT, &[Row::new(1, "hello"), Row::new(2, text::CLOSE)])?;
+lp.run(|lp, wake| Ok(match wake {
+    Wake::Event(Event::Activated { id: 2, .. }) => { lp.app().home()?; Flow::Quit }
+    _ => Flow::Continue,
+}))?;
+```
+
+`examples/demo.rs` tours all of it: a counter relabelled by a timer, a toggle, a question, a
+surface with a marker drawn by the dot overlay, speech and close.
+
+## Building
+
+As for bread-sys: `rustup target add armv7-unknown-linux-gnueabihf`, Zig on `PATH`,
+`cargo install --locked cargo-zigbuild`, then
+
+```sh
+cargo zigbuild --release --target armv7-unknown-linux-gnueabihf.2.26 --example demo
+```
+
+bread-sys is a private LibreBraille repository fetched over SSH: build where your GitHub SSH key
+works, or with `--config net.git-fetch-with-cli=true` if cargo's own SSH can't use your agent.
+An app also needs the run path `/opt/lib/bread-app-runtime` (see bread-sys's README) and an
+install script that registers it with the firmware, like Cellshock's own apps.
+
+## The event loop and the firmware
+
+The runtime pumps the firmware from `bread_app_poll`, which sleeps rather than waiting on a file
+descriptor. So while file descriptors are watched, the loop waits on them for at most one tick
+(20 ms, as Cellshock's C apps do) and then pumps the firmware. Exposing the runtime's D-Bus
+descriptor would let the loop block on both at once; that's a possible runtime addition.
+
+## Testing
+
+`cargo test` covers the conversions and the timers on the host. The demo has been run against the
+real 3.1.0 firmware in bread-uitest's simulator (every feature above) and checked on an NLS
+eReader 3.1.0 (`--sdk-abi`, `--probe`).

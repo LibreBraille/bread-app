@@ -1,0 +1,12 @@
+[package]
+name = "bread-app"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Safe app, screens and event loop for the Bread SDK on HumanWare braille readers"
+license = "MIT"
+publish = false
+
+[dependencies]
+bread-sys = { git = "ssh://git@github.com/LibreBraille/bread-sys.git" }
+libc = "0.2"
