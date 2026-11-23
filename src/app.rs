@@ -275,6 +275,21 @@ impl App {
     pub fn can_back(&mut self, screen: ScreenId, can_back: bool) -> Result<()> {
         check(unsafe { sys::bread_app_can_back(self.raw(), screen.0, can_back as c_int) }).map(drop)
     }
+    /// The keys `screen` takes from the firmware, by the codes it gives (see `native_runtime.h`,
+    /// KEYS), each arriving as [`Event::Key`]: these before the firmware sees them, and with
+    /// `unhandled` every other key press the firmware leaves unhandled. Replaces the last list.
+    pub fn keys(&mut self, screen: ScreenId, codes: &[u32], unhandled: bool) -> Result<()> {
+        let flags = if unhandled { sys::BRT_KEYS_UNHANDLED } else { 0 };
+        check(unsafe { sys::bread_app_keys(self.raw(), screen.0, codes.as_ptr(), codes.len(), flags) }).map(drop)
+    }
+    /// What the key `code` means in the firmware's keymap `context` ("Container", "PlatformBaseApp",
+    /// "baker"...): its command's name, or `None`.
+    pub fn key_command(&mut self, code: u32, context: &str) -> Result<Option<String>> {
+        let context = cstring(context)?;
+        let mut buffer = [0 as c_char; 96];
+        let found = check(unsafe { sys::bread_app_key_command(self.raw(), code, context.as_ptr(), buffer.as_mut_ptr(), buffer.len()) })?;
+        Ok((found == 1).then(|| unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_string_lossy().into_owned()))
+    }
     pub fn add_toggle<'a>(&mut self, screen: ScreenId, id: u32, label: impl Into<Text<'a>>, on: impl Into<Text<'a>>,
                           off: impl Into<Text<'a>>, initial: bool) -> Result<()> {
         let (l, y, n) = (label.into().c()?, on.into().c()?, off.into().c()?);

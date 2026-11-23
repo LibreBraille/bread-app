@@ -91,6 +91,9 @@ pub enum Event {
     Focused { screen: ScreenId, id: u32, index: Option<usize> },
     /// The context-menu key, on the focused row (index `None` on an empty screen).
     Menu { screen: ScreenId, id: u32, index: Option<usize> },
+    /// A key the screen takes ([`crate::App::keys`]): the focused row's id (0 when none) and the
+    /// key's code as the firmware gives it.
+    Key { screen: ScreenId, id: u32, code: u32 },
 }
 impl Event {
     pub(crate) fn from_sys(e: &sys::BreadEvent) -> Option<Event> {
@@ -103,6 +106,7 @@ impl Event {
             sys::BREAD_EVENT_ANSWERED => Event::Answered { screen, id: e.row, value: e.value },
             sys::BREAD_EVENT_FOCUSED => Event::Focused { screen, id: e.row, index },
             sys::BREAD_EVENT_MENU => Event::Menu { screen, id: e.row, index },
+            sys::BREAD_EVENT_KEY => Event::Key { screen, id: e.row, code: e.value as u32 },
             _ => return None,
         })
     }
