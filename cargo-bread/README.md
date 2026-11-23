@@ -10,11 +10,42 @@ cargo bread package                    # the crate's binary
 cargo bread package --example tasks    # an example
 ```
 
-It builds with `cargo zigbuild --release --target armv7-unknown-linux-gnueabihf.2.26`, stripped
-(so it needs what bread-app's README lists for building), and writes
+It needs Zig on `PATH`, `cargo install --locked cargo-zigbuild`, and
+`rustup toolchain install nightly --component rust-src --component llvm-tools`. It writes
 `target/bread/APP_VERSION_armv7-3.2.ipk`. `--binary PATH` packages a program built some other
-way instead; `--revision N`, `--out DIR`, `-p`, `--bin` and `--manifest-path` do what they do in
-cargo.
+way instead; `--toolchain NAME` builds with another nightly; `--revision N`, `--out DIR`, `-p`,
+`--bin` and `--manifest-path` do what they do in cargo.
+
+## The readers' FPU
+
+Every supported reader is a SAMA5D3, a Cortex-A5 whose FPU is VFPv4-D16: no NEON, and only
+registers d0-d15. Rust's armv7 target uses d16-d31, and so does its prebuilt std (its u64-to-f64
+conversion, for one); on the reader those instructions stop the program with SIGILL. So the tool
+builds with
+
+```sh
+cargo +nightly zigbuild -Z build-std=std,panic_abort --release --target armv7-unknown-linux-gnueabihf.2.26
+```
+
+with `-C target-feature=-neon,-d32,+vfp4d16` added to the app's own target rustflags (or to
+`RUSTFLAGS`, when that's set, since it replaces them; a `build.rustflags` gives way to target
+rustflags in Cargo, so put an app's flags under `[target.armv7-unknown-linux-gnueabihf]`).
+It doesn't set `-C target-cpu`: cargo-zigbuild would pass it to Zig as `-mcpu=cortex_a5`, which
+brings NEON into the memcpy and unwinder Zig links in.
+
+Then, before stripping the program, it decodes its code (ARM and Thumb, by its mapping
+symbols) and refuses it if any instruction is NEON or names d16-d31, listing the functions. Two
+kinds are let through: the unwinder's save and restore of d16-d31, which run only for frames that
+saved them, and functions listed in `checked-simd`, for crates that check the CPU before using
+NEON (ring does):
+
+```toml
+[package.metadata.bread]
+checked-simd = ["ring_core_*_neon"]
+```
+
+A program passed with `--binary` is checked too; without its symbol table the check can't tell
+ARM from Thumb code or data, so pass an unstripped build.
 
 ## What it reads
 
@@ -33,6 +64,7 @@ cargo.
 | `description`, `maintainer` | the crate's | the package's |
 | `depends` | none | packages besides `bread-app-runtime (>= 0.3-1)` and `bread-menuext (>= 0.1-3)` |
 | `files` | none | `{ "path/in/opt/lib/APP" = "source/file" }`: data the app reads |
+| `checked-simd` | none | functions that use NEON only after checking the CPU (see below) |
 
 Everything is checked against what bread-menuext, the menu's XML, the runtime and the scripts
 accept, since it all ends up in them.

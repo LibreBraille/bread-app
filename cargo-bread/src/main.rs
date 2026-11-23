@@ -1,6 +1,7 @@
 //! `cargo bread package`: build a Bread app for the reader and package it for Cellshock's
 //! Entware, with its menu row and D-Bus name. See README.md.
 mod config;
+mod fpscan;
 mod ipk;
 mod scripts;
 
@@ -12,6 +13,11 @@ use std::process::{Command, ExitCode};
 /// The reader's target, with the firmware's glibc (cargo-zigbuild's suffix).
 const TARGET: &str = "armv7-unknown-linux-gnueabihf";
 const GLIBC: &str = "2.26";
+/// The readers' Cortex-A5 has VFPv4-D16: no NEON, no d16-d31. Rust's armv7 code, and its
+/// prebuilt std, use d16-d31, so std is built again with these. No target-cpu: cargo-zigbuild
+/// would hand it to Zig as -mcpu=cortex_a5, whose NEON then reaches Zig's memcpy and unwinder;
+/// left alone, it gives Zig generic+v7a+vfp3-d32+thumb2-neon.
+const RUSTFLAGS: [&str; 2] = ["-C", "target-feature=-neon,-d32,+vfp4d16"];
 
 const USAGE: &str = "\
 Build a Bread app for the reader and package it for Cellshock.
@@ -25,6 +31,7 @@ Options:
       --manifest-path PATH  its Cargo.toml
       --binary PATH         package this already-built program instead of building
       --revision N          the package revision (default: the metadata's, or 1)
+      --toolchain NAME      the nightly toolchain to build with (default: nightly)
       --out DIR             where to write the .ipk (default: TARGET_DIR/bread)
   -h, --help
 ";
@@ -36,6 +43,7 @@ struct Args {
     binary: Option<PathBuf>,
     revision: Option<u32>,
     out: Option<PathBuf>,
+    toolchain: String,
 }
 
 fn main() -> ExitCode {
@@ -55,7 +63,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         Some("-h" | "--help") | None => { print!("{USAGE}"); return Ok(()); }
         Some(other) => return Err(format!("unknown command {other}; try `cargo bread package`")),
     }
-    let mut a = Args { target: Target::Bin(None), package: None, manifest: None, binary: None, revision: None, out: None };
+    let mut a = Args { target: Target::Bin(None), package: None, manifest: None, binary: None, revision: None, out: None,
+        toolchain: "nightly".into() };
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -66,6 +75,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "--binary" => a.binary = Some(value()?.into()),
             "--revision" => a.revision = Some(value()?.parse().map_err(|_| "--revision takes a number")?),
             "--out" => a.out = Some(value()?.into()),
+            "--toolchain" => a.toolchain = value()?,
             "-h" | "--help" => { print!("{USAGE}"); return Ok(()); }
             other => return Err(format!("unknown option {other}")),
         }
@@ -84,12 +94,14 @@ fn package(a: Args) -> Result<(), String> {
     let config = Config::from_package(package, &a.target, a.revision)?;
     let target_dir = PathBuf::from(meta["target_directory"].as_str().ok_or("cargo metadata gave no target directory")?);
 
-    let binary = match &a.binary {
-        Some(path) => path.clone(),
-        None => build(package, &a, &config, &target_dir)?,
+    let (binary, objcopy) = match &a.binary {
+        Some(path) => (path.clone(), None),
+        None => { let (binary, objcopy) = build(package, &a, &config, &target_dir)?; (binary, Some(objcopy)) }
     };
-    let program = std::fs::read(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
+    let mut program = std::fs::read(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
     check_elf(&program).map_err(|e| format!("{}: {e}", binary.display()))?;
+    check_fpu(&program, &config).map_err(|e| format!("{}: {e}", binary.display()))?;
+    if let Some(objcopy) = objcopy { program = strip(&objcopy, &binary)?; }
     let mut extra = Vec::new();
     for (to, from) in &config.files {
         let data = std::fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
@@ -127,11 +139,39 @@ fn find_package<'a>(meta: &'a Value, a: &Args) -> Result<&'a Value, String> {
         .ok_or_else(|| "several packages here; pass -p".into())
 }
 
-/// Builds the program with cargo-zigbuild for the reader's glibc, stripped.
-fn build(package: &Value, a: &Args, config: &Config, target_dir: &Path) -> Result<PathBuf, String> {
-    let mut zig = cargo();
-    zig.args(["zigbuild", "--release", "--target", &format!("{TARGET}.{GLIBC}"), "--config", "profile.release.strip=\"symbols\"", "-p"])
-        .arg(package["name"].as_str().unwrap_or_default());
+/// Builds the program with cargo-zigbuild for the reader's glibc and FPU, std included, keeping
+/// its symbols for the FPU check. Gives the program and the toolchain's llvm-objcopy to strip it.
+fn build(package: &Value, a: &Args, config: &Config, target_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let install = format!("rustup toolchain install {} --component rust-src --component llvm-tools", a.toolchain);
+    let sysroot = Command::new("rustup").args(["run", &a.toolchain, "rustc", "--print", "sysroot"]).output()
+        .map_err(|e| format!("rustup: {e} (building std for the reader needs rustup's {} toolchain: {install})", a.toolchain))?;
+    if !sysroot.status.success() { return Err(format!("no {} toolchain: {install}", a.toolchain)); }
+    let sysroot = PathBuf::from(String::from_utf8_lossy(&sysroot.stdout).trim());
+    if !sysroot.join("lib/rustlib/src/rust/library").is_dir() { return Err(format!("{} has no rust-src: {install}", a.toolchain)); }
+    let version = Command::new("rustup").args(["run", &a.toolchain, "rustc", "-vV"]).output().map_err(|e| format!("rustc: {e}"))?;
+    let host = String::from_utf8_lossy(&version.stdout).lines().find_map(|l| l.strip_prefix("host: ").map(str::to_string))
+        .ok_or("rustc -vV gave no host")?;
+    let objcopy = sysroot.join("lib/rustlib").join(host).join("bin").join(if cfg!(windows) { "llvm-objcopy.exe" } else { "llvm-objcopy" });
+    if !objcopy.is_file() { return Err(format!("{} has no llvm-tools: {install}", a.toolchain)); }
+    let mut zig = Command::new("rustup");
+    zig.args(["run", &a.toolchain, "cargo", "zigbuild", "-Z", "build-std=std,panic_abort", "--release",
+              "--target", &format!("{TARGET}.{GLIBC}"), "--config", "profile.release.strip=\"none\""]);
+    // Cargo's own, which would be the toolchain this was run from.
+    for var in ["CARGO", "RUSTC", "RUSTDOC", "RUSTUP_TOOLCHAIN"] { zig.env_remove(var); }
+    // Added to the app's own flags: RUSTFLAGS takes the place of config files' flags, so add
+    // them there when it's set, else to the target's in the config.
+    if let Some(flags) = std::env::var_os("CARGO_ENCODED_RUSTFLAGS") {
+        let mut flags = flags.into_string().map_err(|_| "CARGO_ENCODED_RUSTFLAGS isn't UTF-8")?;
+        for f in RUSTFLAGS { if !flags.is_empty() { flags.push('\x1f'); } flags.push_str(f); }
+        zig.env("CARGO_ENCODED_RUSTFLAGS", flags);
+    } else if let Some(flags) = std::env::var_os("RUSTFLAGS") {
+        let flags = flags.into_string().map_err(|_| "RUSTFLAGS isn't UTF-8")?;
+        zig.env("RUSTFLAGS", format!("{flags} {}", RUSTFLAGS.join(" ")));
+    } else {
+        let list: Vec<String> = RUSTFLAGS.iter().map(|f| format!("{f:?}")).collect();
+        zig.args(["--config", &format!("target.{TARGET}.rustflags=[{}]", list.join(", "))]);
+    }
+    zig.arg("-p").arg(package["name"].as_str().unwrap_or_default());
     if let Some(m) = &a.manifest { zig.arg("--manifest-path").arg(m); }
     let dir = target_dir.join(TARGET).join("release");
     let built = match &a.target {
@@ -140,10 +180,41 @@ fn build(package: &Value, a: &Args, config: &Config, target_dir: &Path) -> Resul
     };
     let status = zig.status().map_err(|e| format!("cargo zigbuild: {e}"))?;
     if !status.success() {
-        return Err("cargo zigbuild failed (it needs `cargo install --locked cargo-zigbuild`, Zig on PATH and \
-                    `rustup target add armv7-unknown-linux-gnueabihf`)".into());
+        return Err(format!("cargo zigbuild failed (it needs `cargo install --locked cargo-zigbuild`, Zig on PATH, and \
+                    {install})"));
     }
-    Ok(built)
+    Ok((built, objcopy))
+}
+
+/// The program without its symbols and debug information.
+fn strip(objcopy: &Path, binary: &Path) -> Result<Vec<u8>, String> {
+    let out = binary.with_extension("stripped");
+    let status = Command::new(objcopy).arg("--strip-all").arg(binary).arg(&out).status()
+        .map_err(|e| format!("{}: {e}", objcopy.display()))?;
+    if !status.success() { return Err(format!("llvm-objcopy --strip-all {} failed", binary.display())); }
+    let data = std::fs::read(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let _ = std::fs::remove_file(&out);
+    Ok(data)
+}
+
+/// Refuses what the reader's FPU would stop on (see fpscan).
+fn check_fpu(program: &[u8], config: &Config) -> Result<(), String> {
+    let report = fpscan::scan(program, &config.checked_simd)?;
+    if report.findings.is_empty() { return Ok(()); }
+    let mut text = format!("{} instruction(s) the readers' Cortex-A5 lacks (VFPv4-D16: no NEON, no d16-d31); \
+        it would stop with SIGILL there:", report.findings.len());
+    let mut seen = Vec::new();
+    for f in &report.findings {
+        let place = f.function.clone().unwrap_or_else(|| format!("{:#x}", f.addr));
+        if seen.contains(&(place.clone(), f.kind)) { continue; }
+        if seen.len() == 12 { text.push_str("\n  ..."); break; }
+        text.push_str(&format!("\n  {}: {} at {:#x}", place, f.kind, f.addr));
+        seen.push((place, f.kind));
+    }
+    text.push_str("\nBuild it with `cargo bread package`, which builds std for the reader. A function that checks \
+        the CPU before using NEON, as ring's do, can be listed in `checked-simd`.");
+    if !report.symbols { text.push_str("\n(It has no symbol table, so data in its code may have been read as code: pass an unstripped build.)"); }
+    Err(text)
 }
 
 fn output(mut command: Command) -> Result<Vec<u8>, String> {

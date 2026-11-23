@@ -30,6 +30,9 @@ pub struct Config {
     pub program: String,
     /// Extra files: their path in /opt/lib/APP, and where they come from.
     pub files: Vec<(String, PathBuf)>,
+    /// Functions that use NEON or d16-d31 only after checking the CPU has them, as ring's do
+    /// (symbol names, `*` matching anything).
+    pub checked_simd: Vec<String>,
 }
 
 /// Which of the package's targets to build.
@@ -62,7 +65,7 @@ impl Config {
                 (bread, program, crate_name.to_string())
             }
         };
-        known_keys(meta, &["app", "name", "id", "service", "args", "daemon", "revision", "description", "maintainer", "depends", "files", "examples"])?;
+        known_keys(meta, &["app", "name", "id", "service", "args", "daemon", "revision", "description", "maintainer", "depends", "files", "checked-simd", "examples"])?;
         let app = string(meta, "app").unwrap_or(&default_app).to_string();
         let name = string(meta, "name").ok_or("`name` (the menu row) is required")?.to_string();
         let id = meta["id"].as_u64().ok_or("`id` (the menu activity) is required: a number")?;
@@ -86,6 +89,11 @@ impl Config {
             Value::Array(a) => for d in a { depends.push(d.as_str().ok_or("`depends` are strings")?.to_string()); },
             _ => return Err("`depends` is a list of strings".into()),
         }
+        let checked_simd = match &meta["checked-simd"] {
+            Value::Null => Vec::new(),
+            Value::Array(a) => a.iter().map(|v| v.as_str().map(str::to_string).ok_or("`checked-simd` are strings")).collect::<Result<_, _>>()?,
+            _ => return Err("`checked-simd` is a list of symbol names".into()),
+        };
         let mut files = Vec::new();
         match &meta["files"] {
             Value::Null => {}
@@ -96,7 +104,7 @@ impl Config {
             _ => return Err("`files` is a table".into()),
         }
         let config = Config { app, name, id: u32::try_from(id).unwrap_or(0), service, args, daemon, version, description,
-            maintainer, depends, program, files };
+            maintainer, depends, program, files, checked_simd };
         config.check()?;
         Ok(config)
     }

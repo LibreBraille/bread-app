@@ -92,7 +92,7 @@ mod tests {
         Config { app: "notes".into(), name: "notes (beta)".into(), id: 1100, service: "com.humanware.app.notes".into(),
             args: vec!["--daemon".into()], daemon: true, version: "0.2.0-1".into(), description: "Notes".into(),
             maintainer: "A B".into(), depends: vec!["bread-app-runtime (>= 0.3-1)".into(), "bread-menuext (>= 0.1-3)".into()],
-            program: "notes".into(), files: vec![] }
+            program: "notes".into(), files: vec![], checked_simd: vec![] }
     }
 
     #[test]

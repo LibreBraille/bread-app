@@ -39,12 +39,17 @@ surface with a marker drawn by the dot overlay, speech and close.
 
 ## Building
 
-As for bread-sys: `rustup target add armv7-unknown-linux-gnueabihf`, Zig on `PATH`,
-`cargo install --locked cargo-zigbuild`, then
+As for bread-sys (its README says why: the readers' FPU has no NEON and no d16-d31, so std is
+built again for it on nightly): `rustup toolchain install nightly --component rust-src`, Zig on
+`PATH`, `cargo install --locked cargo-zigbuild`, then
 
 ```sh
-cargo zigbuild --release --target armv7-unknown-linux-gnueabihf.2.26 --example demo
+CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUSTFLAGS="-C target-feature=-neon,-d32,+vfp4d16" \
+  cargo +nightly zigbuild -Z build-std=std,panic_abort --release \
+  --target armv7-unknown-linux-gnueabihf.2.26 --example demo
 ```
+
+`cargo bread package` (below) does this for an app, and checks the result.
 
 bread-sys is a private LibreBraille repository fetched over SSH: build where your GitHub SSH key
 works, or with `--config net.git-fetch-with-cli=true` if cargo's own SSH can't use your agent.
