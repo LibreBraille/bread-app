@@ -22,6 +22,23 @@ pub struct Options {
     pub widgets: bool,
 }
 
+impl Options {
+    /// The name, D-Bus name and menu activity the app's launcher gives it (`BREAD_APP_NAME`,
+    /// `BREAD_SERVICE` and `BREAD_ACTIVITY`, as packages from `cargo bread package` set them),
+    /// with the display's width and a surface root. `None` when any is missing or the activity
+    /// isn't a number: the app was started some other way.
+    pub fn from_env() -> Option<Options> {
+        let var = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
+        Some(Options {
+            name: var("BREAD_APP_NAME")?,
+            service: var("BREAD_SERVICE")?,
+            activity: var("BREAD_ACTIVITY")?.parse().ok()?,
+            width: None,
+            widgets: false,
+        })
+    }
+}
+
 /// What [`App::present`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Presented {

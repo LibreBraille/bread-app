@@ -10,3 +10,6 @@ publish = false
 [dependencies]
 bread-sys = { git = "ssh://git@github.com/LibreBraille/bread-sys.git" }
 libc = "0.2"
+
+[workspace]
+members = [".", "cargo-bread"]

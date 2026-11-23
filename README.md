@@ -48,8 +48,33 @@ cargo zigbuild --release --target armv7-unknown-linux-gnueabihf.2.26 --example d
 
 bread-sys is a private LibreBraille repository fetched over SSH: build where your GitHub SSH key
 works, or with `--config net.git-fetch-with-cli=true` if cargo's own SSH can't use your agent.
-An app also needs the run path `/opt/lib/bread-app-runtime` (see bread-sys's README) and an
-install script that registers it with the firmware, like Cellshock's own apps.
+An app also needs the run path `/opt/lib/bread-app-runtime` (see bread-sys's README) and a
+package that registers it with the firmware's menu: `cargo bread package` builds one (below).
+
+## Packaging
+
+`cargo-bread` (in this repository) builds an app for the reader and packages it as an `.ipk`
+for Cellshock's Entware, with its menu row (through bread-menuext) and its D-Bus name:
+
+```sh
+cargo install --git ssh://git@github.com/LibreBraille/bread-app.git cargo-bread
+cargo bread package                  # the package's binary
+cargo bread package --example tasks  # or an example
+```
+
+It reads `[package.metadata.bread]` from the app's `Cargo.toml` (for an example,
+`[package.metadata.bread.examples.NAME]`):
+
+```toml
+[package.metadata.bread]
+id = 1100                            # the menu activity: ask for one (see cargo-bread's README)
+name = "my app"                      # the menu row
+# app = "my-app"                     # the package name on the reader (default: the crate's)
+# service = "com.humanware.app.my_app"   # the D-Bus name (default: from `app`)
+```
+
+The app reads what its menu row starts it with from `Options::from_env()`. See
+`cargo-bread/README.md` for everything else it takes and what the package does on the reader.
 
 ## The event loop and the firmware
 

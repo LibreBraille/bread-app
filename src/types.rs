@@ -67,7 +67,9 @@ pub struct System<'a> {
     pub details: Option<(Text<'a>, Text<'a>)>,
     /// A firmware sound (FeedbackType; 0 none).
     pub feedback: i32,
-    /// The centre's priority: the firmware's apps pass 1, its power manager 2.
+    /// The centre's priority: 1 (as the firmware's apps pass) goes ahead of notifications
+    /// waiting there at 0, toasts among them; 0 waits its turn. The runtime refuses the centre's
+    /// 2, its fatal level.
     pub priority: i32,
     /// Drop this app's dialogs and toasts still queued at the centre.
     pub flush: bool,
