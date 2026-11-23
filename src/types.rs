@@ -47,6 +47,41 @@ impl SurfaceFlags {
     }
 }
 
+/// What a system dialog is ([`crate::App::system`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemKind {
+    /// A message that takes the user's keys until they dismiss it (unlike a toast); no answer.
+    Message,
+    /// A question with two answers: the first answers 1, the second 0.
+    Question,
+}
+/// A system dialog from the firmware's notification centre: shown over whatever is current,
+/// this app's screens or another app's, so also while the app is in the background.
+#[derive(Clone, Copy, Debug)]
+pub struct System<'a> {
+    pub kind: SystemKind,
+    pub text: Text<'a>,
+    /// A question's two answers, in place of the firmware's own.
+    pub answers: Option<(Text<'a>, Text<'a>)>,
+    /// A question's extra message: a row named by the first that opens the second.
+    pub details: Option<(Text<'a>, Text<'a>)>,
+    /// A firmware sound (FeedbackType; 0 none).
+    pub feedback: i32,
+    /// The centre's priority: the firmware's apps pass 1, its power manager 2.
+    pub priority: i32,
+    /// Drop this app's dialogs and toasts still queued at the centre.
+    pub flush: bool,
+    /// Keep it in the centre's log.
+    pub log: bool,
+    /// A question's "forced".
+    pub forced: bool,
+}
+impl<'a> System<'a> {
+    pub fn new(kind: SystemKind, text: impl Into<Text<'a>>) -> Self {
+        System { kind, text: text.into(), answers: None, details: None, feedback: 0, priority: 1, flush: false, log: false, forced: false }
+    }
+}
+
 /// What a wait screen shows besides its message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WaitFlags { pub percent: bool, pub step: bool }
@@ -94,6 +129,9 @@ pub enum Event {
     /// A key the screen takes ([`crate::App::keys`]): the focused row's id (0 when none) and the
     /// key's code as the firmware gives it.
     Key { screen: ScreenId, id: u32, code: u32 },
+    /// A system question's answer ([`crate::App::system`]): 1 (the first answer), 0 (the second,
+    /// or closed), -1 (the centre refused it).
+    System { id: u32, answer: i32 },
 }
 impl Event {
     pub(crate) fn from_sys(e: &sys::BreadEvent) -> Option<Event> {
@@ -107,6 +145,7 @@ impl Event {
             sys::BREAD_EVENT_FOCUSED => Event::Focused { screen, id: e.row, index },
             sys::BREAD_EVENT_MENU => Event::Menu { screen, id: e.row, index },
             sys::BREAD_EVENT_KEY => Event::Key { screen, id: e.row, code: e.value as u32 },
+            sys::BREAD_EVENT_SYSTEM => Event::System { id: e.row, answer: e.value },
             _ => return None,
         })
     }

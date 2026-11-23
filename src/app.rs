@@ -1,5 +1,5 @@
 //! The app: one per process, on the thread that opened it.
-use crate::types::{Event, Frame, Input, Row, State, SurfaceFlags, Text, TextFlags, WaitFlags};
+use crate::types::{Event, Frame, Input, Row, State, SurfaceFlags, System, SystemKind, Text, TextFlags, WaitFlags};
 use crate::{Error, Result, ScreenId};
 use bread_sys as sys;
 use std::ffi::{c_char, c_int, CStr, CString};
@@ -282,6 +282,33 @@ impl App {
     pub fn keys(&mut self, screen: ScreenId, codes: &[u32], unhandled: bool) -> Result<()> {
         let flags = if unhandled { sys::BRT_KEYS_UNHANDLED } else { 0 };
         check(unsafe { sys::bread_app_keys(self.raw(), screen.0, codes.as_ptr(), codes.len(), flags) }).map(drop)
+    }
+    /// Show a system dialog from the notification centre, over whatever is current, also while the
+    /// app is in the background: its id, which a question's answer ([`Event::System`]) carries.
+    /// Answers come in the order questions were asked, as the centre shows them in turn.
+    pub fn system(&mut self, dialog: &System) -> Result<u32> {
+        let text = dialog.text.c()?;
+        let answers = dialog.answers.map(|(a, b)| Ok::<_, Error>((a.c()?, b.c()?))).transpose()?;
+        let details = dialog.details.map(|(a, b)| Ok::<_, Error>((a.c()?, b.c()?))).transpose()?;
+        let ptr = |t: Option<&std::borrow::Cow<CStr>>| t.map_or(std::ptr::null(), |t| t.as_ptr());
+        let raw = sys::BrtSystemDialog {
+            text: text.as_ptr(),
+            option1: ptr(answers.as_ref().map(|a| &a.0)), option2: ptr(answers.as_ref().map(|a| &a.1)),
+            title: ptr(details.as_ref().map(|d| &d.0)), extra: ptr(details.as_ref().map(|d| &d.1)),
+            feedback: dialog.feedback, priority: dialog.priority,
+            flags: (dialog.flush as u32 * sys::BRT_SYSTEM_FLUSH) | (dialog.log as u32 * sys::BRT_SYSTEM_LOG)
+                | (dialog.forced as u32 * sys::BRT_SYSTEM_FORCED),
+        };
+        let kind = match dialog.kind {
+            SystemKind::Message => sys::BRT_SYSTEM_MESSAGE, SystemKind::Question => sys::BRT_SYSTEM_QUESTION,
+        };
+        let mut id = 0;
+        check(unsafe { sys::bread_app_system(self.raw(), kind, &raw, &mut id) })?;
+        Ok(id)
+    }
+    /// Close a system dialog that is showing (it answers 0).
+    pub fn system_close(&mut self, id: u32) -> Result<()> {
+        check(unsafe { sys::bread_app_system_close(self.raw(), id) }).map(drop)
     }
     /// What the key `code` means in the firmware's keymap `context` ("Container", "PlatformBaseApp",
     /// "baker"...): its command's name, or `None`.

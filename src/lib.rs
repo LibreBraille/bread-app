@@ -14,7 +14,7 @@ mod types;
 
 pub use app::{App, Options, Presented};
 pub use event_loop::{Flow, Loop, TimerId, Token, Wake};
-pub use types::{Command, Event, Frame, Input, Row, State, SurfaceFlags, Text, TextFlags, WaitFlags};
+pub use types::{Command, Event, Frame, Input, Row, State, SurfaceFlags, System, SystemKind, Text, TextFlags, WaitFlags};
 /// The raw bindings, for anything this crate does not wrap yet.
 pub use bread_sys as sys;
 
