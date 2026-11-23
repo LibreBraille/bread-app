@@ -14,7 +14,12 @@ impl fmt::Display for Kind {
 }
 
 #[derive(Debug)]
-pub struct Finding { pub addr: u32, pub kind: Kind, pub function: Option<String> }
+pub struct Finding {
+    pub addr: u32,
+    pub kind: Kind,
+    /// Where it is (see `place`): "._mainloop in ring_core_0_17_14__x25519_NEON".
+    pub function: Option<String>,
+}
 
 #[derive(Debug)]
 pub struct Report {
@@ -32,13 +37,6 @@ const BX_LR: u32 = 0xE12F_FF1E;
 pub fn scan(elf: &[u8], allowed: &[String]) -> Result<Report, String> {
     let e = Elf::parse(elf)?;
     let symbols = e.symbols();
-    let mut functions: Vec<(u32, u32, &str)> = symbols.iter().filter(|s| s.kind == 2 && s.size > 0)
-        .map(|s| (s.value & !1, s.size, s.name)).collect();
-    functions.sort();
-    let function_at = |addr: u32| {
-        let i = functions.partition_point(|f| f.0 <= addr);
-        (i > 0 && addr < functions[i - 1].0 + functions[i - 1].1).then(|| functions[i - 1].2)
-    };
     let mut report = Report { findings: Vec::new(), allowed: 0, symbols: !symbols.is_empty() };
     for (index, section) in e.sections.iter().enumerate() {
         // Executable code: SHT_PROGBITS with SHF_EXECINSTR.
@@ -49,6 +47,11 @@ pub fn scan(elf: &[u8], allowed: &[String]) -> Result<Report, String> {
             .filter_map(|s| match s.name.as_bytes() { [b'$', m @ (b'a' | b't' | b'd'), ..] if s.name.len() == 2 || s.name.as_bytes()[2] == b'.' => Some((s.value, *m)), _ => None })
             .collect();
         marks.sort();
+        // Functions and labels (assembly's are often untyped, or functions of size 0).
+        let mut places: Vec<Place> = symbols.iter()
+            .filter(|s| s.section as usize == index && (s.kind == 0 || s.kind == 2) && !s.name.is_empty() && !s.name.starts_with('$'))
+            .map(|s| Place { addr: s.value & !1, size: s.size, function: s.kind == 2, name: s.name }).collect();
+        places.sort_by_key(|p| p.addr);
         if marks.first().is_none_or(|m| m.0 > section.addr) { marks.insert(0, (section.addr, b'a')); }
         for (i, &(start, mode)) in marks.iter().enumerate() {
             let end = marks.get(i + 1).map_or(section.addr + section.size, |m| m.0).min(section.addr + section.size);
@@ -67,11 +70,16 @@ pub fn scan(elf: &[u8], allowed: &[String]) -> Result<Report, String> {
                 };
                 if let Some(kind) = classify(word, thumb) {
                     let next = code.get(off + 4..off + 8).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-                    let function = function_at(at);
-                    if (!thumb && is_unwinder_vfp(word, next)) || function.is_some_and(|f| allowed.iter().any(|p| glob(p, f))) {
+                    let names = place(&places, at);
+                    if (!thumb && is_unwinder_vfp(word, next)) || names.iter().any(|n| allowed.iter().any(|p| glob(p, n))) {
                         report.allowed += 1;
                     } else {
-                        report.findings.push(Finding { addr: at, kind, function: function.map(str::to_string) });
+                        let function = match names[..] {
+                            [] => None,
+                            [only] => Some(only.to_string()),
+                            [label, .., function] => Some(format!("{label} in {function}")),
+                        };
+                        report.findings.push(Finding { addr: at, kind, function });
                     }
                 }
                 at += len;
@@ -79,6 +87,24 @@ pub fn scan(elf: &[u8], allowed: &[String]) -> Result<Report, String> {
         }
     }
     Ok(report)
+}
+
+struct Place<'a> { addr: u32, size: u32, function: bool, name: &'a str }
+
+/// The names ADDR is under, innermost first: the labels before it back to the function they're
+/// in (assembly's local loop labels, as ring's `._mainloop`), or the function holding it. A
+/// symbol with a size bounds it: one that ended before ADDR means nothing earlier holds it.
+fn place<'a>(places: &[Place<'a>], addr: u32) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    for p in places[..places.partition_point(|p| p.addr <= addr)].iter().rev().take(512) {
+        if p.size > 0 {
+            if addr < p.addr + p.size { names.push(p.name); }
+            break;
+        }
+        if !names.contains(&p.name) { names.push(p.name); }
+        if p.function { break; }
+    }
+    names
 }
 
 /// The unwinder's save or restore of d16-d31 (`vstmia`/`vldmia r0, {d16-d31}` then `bx lr`, in
@@ -271,6 +297,25 @@ mod tests {
         assert!(is_unwinder_vfp(0xECC00B20, Some(BX_LR)));  // vstmia r0, {d16-d31}; bx lr
         assert!(!is_unwinder_vfp(0xECD00B20, Some(0)));
         assert!(!is_unwinder_vfp(0xECD10B20, Some(BX_LR))); // r1
+    }
+
+    #[test]
+    fn places_without_sizes_are_found_by_the_symbols_before_them() {
+        let p = |addr, size, function, name| Place { addr, size, function, name };
+        let places = [
+            p(0x100, 0x40, true, "rust_fn"),
+            p(0x200, 0, true, "ring_core_0_17_14__x25519_NEON"),
+            p(0x240, 0, false, "._mainloop"),
+            p(0x300, 0, false, "_bsaes_encrypt8_bitslice"),
+            p(0x400, 0x10, true, "sized"),
+        ];
+        assert_eq!(place(&places, 0x110), ["rust_fn"]);
+        assert!(place(&places, 0x150).is_empty(), "past a sized function's end");
+        assert_eq!(place(&places, 0x210), ["ring_core_0_17_14__x25519_NEON"]);
+        assert_eq!(place(&places, 0x250), ["._mainloop", "ring_core_0_17_14__x25519_NEON"]);
+        assert_eq!(place(&places, 0x310), ["_bsaes_encrypt8_bitslice", "._mainloop", "ring_core_0_17_14__x25519_NEON"]);
+        assert!(place(&places, 0x420).is_empty());
+        assert!(place(&places, 0x50).is_empty());
     }
 
     #[test]

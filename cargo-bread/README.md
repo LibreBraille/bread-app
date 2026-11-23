@@ -41,8 +41,13 @@ NEON (ring does):
 
 ```toml
 [package.metadata.bread]
-checked-simd = ["ring_core_*_neon"]
+# ring 0.17, through rustls or QUIC:
+checked-simd = ["ring_core_*neon*", "ring_core_*NEON*", "ring_core_*vpaes_*", "ring_core_*bsaes_*", "_vpaes_*", "_bsaes_*"]
 ```
+
+Each instruction is placed by the symbols before it: the function holding it, or, for
+assembly whose functions have no size, the nearest function and any labels after it (ring's
+`._mainloop in ring_core_0_17_14__x25519_NEON`). A pattern may match the function or a label.
 
 A program passed with `--binary` is checked too; without its symbol table the check can't tell
 ARM from Thumb code or data, so pass an unstripped build.
