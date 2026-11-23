@@ -156,7 +156,8 @@ impl App {
     pub fn translate(&self, id: &CStr, speech: bool) -> Result<String> {
         read_text(|buffer, size| unsafe { sys::bread_app_translate(self.raw(), id.as_ptr(), speech as c_int, buffer, size) })
     }
-    /// A braille cell (bit 0 dot 1 ... bit 7 dot 8) as the user's table reads it.
+    /// A braille cell (bit 0 dot 1 ... bit 7 dot 8) as the computer braille table of the device's
+    /// language reads it, whatever grade the user reads: the z cell is "z", never "as".
     pub fn backtranslate(&self, dots: u8) -> Result<String> {
         let mut text = [0u32; 32];
         let count = check(unsafe { sys::bread_app_backtranslate(self.raw(), dots as u32, text.as_mut_ptr(), text.len()) })?;
