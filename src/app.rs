@@ -133,6 +133,17 @@ impl App {
         let text = cstring(text)?;
         Ok(check(unsafe { sys::bread_app_speak(self.raw(), text.as_ptr()) })? == 1)
     }
+    /// Speak after what is being said (the row the user moved to) instead of interrupting it;
+    /// speech that interrupts still cuts it off. False when the app is not in the foreground.
+    pub fn speak_after(&mut self, text: &str) -> Result<bool> {
+        let text = cstring(text)?;
+        Ok(check(unsafe { sys::bread_app_speak_after(self.raw(), text.as_ptr()) })? == 1)
+    }
+    /// A firmware sound now (6 error, 8 invalid key...), while the app is in the foreground:
+    /// false when it is not. The NLS eReader's firmware plays none.
+    pub fn feedback(&mut self, feedback: i32) -> Result<bool> {
+        Ok(check(unsafe { sys::bread_app_feedback(self.raw(), feedback) })? == 1)
+    }
     /// A toast from the firmware's notification centre, shown even while the app is in the
     /// background. `feedback` is a firmware sound (0 none).
     pub fn toast(&mut self, text: &str, feedback: i32, flush: bool, log: bool) -> Result<()> {
