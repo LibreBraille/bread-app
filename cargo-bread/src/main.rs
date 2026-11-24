@@ -1,5 +1,5 @@
 //! `cargo bread package`: build a Bread app for the reader and package it for Cellshock's
-//! Entware, with its menu row and D-Bus name. See README.md.
+//! Entware, with its bread-menu registry entry (menu row, activity, D-Bus name). See README.md.
 mod config;
 mod fpscan;
 mod ipk;
@@ -115,8 +115,10 @@ fn package(a: Args) -> Result<(), String> {
     let out = out_dir.join(format!("{}_{}_armv7-3.2.ipk", config.app, config.version));
     std::fs::write(&out, ipk).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("{}", out.display());
-    eprintln!("menu row \"{}\" (activity {}), D-Bus name {}; the menu changes take effect after a reboot.",
-              config.name, config.id, config.service);
+    let activity = config.id.map_or("allocated on install".into(), |id| id.to_string());
+    let row = if config.menu { format!("menu row \"{}\"", config.name) } else { "no menu row".into() };
+    eprintln!("{} ({row}, activity {activity}), D-Bus name {}; menu changes take effect after a reboot.",
+              config.app_id, config.bus_name());
     Ok(())
 }
 

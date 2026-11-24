@@ -14,7 +14,9 @@ pub struct Options {
     pub name: String,
     /// The D-Bus name the app owns (its package's install script allows it).
     pub service: String,
-    /// The menu activity the firmware registered for it (the launcher passes it).
+    /// The menu activity. 0, as [`Options::new`] sets it, is the number the firmware's menu and
+    /// bread-menu's launcher pass in `BREAD_ACTIVITY` (bread-app-runtime 0.3-4 and later), which
+    /// bread-menu allocates for a registry entry without `id`.
     pub activity: i32,
     /// Braille cells; `None` reads the display's.
     pub width: Option<usize>,
@@ -23,19 +25,21 @@ pub struct Options {
 }
 
 impl Options {
-    /// The name, D-Bus name and menu activity the app's launcher gives it (`BREAD_APP_NAME`,
-    /// `BREAD_SERVICE` and `BREAD_ACTIVITY`, as packages from `cargo bread package` set them),
-    /// with the display's width and a surface root. `None` when any is missing or the activity
-    /// isn't a number: the app was started some other way.
+    /// An app with this name and D-Bus name (`com.humanware.app.` and its registry entry's
+    /// `service`), on the activity it was started for, the display's width and a surface root.
+    pub fn new(name: impl Into<String>, service: impl Into<String>) -> Options {
+        Options { name: name.into(), service: service.into(), activity: 0, width: None, widgets: false }
+    }
+
+    /// [`Options::new`] with the D-Bus name and name in `BREAD_SERVICE` and `BREAD_APP_NAME`, as
+    /// the launcher of a package from `cargo bread package` sets them. `None` without
+    /// `BREAD_SERVICE`: the app was started some other way. The name defaults to the service's
+    /// last element.
     pub fn from_env() -> Option<Options> {
         let var = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
-        Some(Options {
-            name: var("BREAD_APP_NAME")?,
-            service: var("BREAD_SERVICE")?,
-            activity: var("BREAD_ACTIVITY")?.parse().ok()?,
-            width: None,
-            widgets: false,
-        })
+        let service = var("BREAD_SERVICE")?;
+        let name = var("BREAD_APP_NAME").unwrap_or_else(|| service.rsplit('.').next().unwrap_or(&service).to_string());
+        Some(Options::new(name, service))
     }
 }
 

@@ -1,8 +1,8 @@
 # cargo-bread
 
 `cargo bread package` builds a Bread app for HumanWare braille readers and packages it as an
-`.ipk` for Cellshock's Entware: the program, a row in the firmware's menu (through bread-menuext)
-and the D-Bus name the app owns.
+`.ipk` for Cellshock's Entware: the program and its registry entry for bread-menu (bread-sdk's
+menu extension), which gives it a row in the firmware's menu, an activity and its D-Bus name.
 
 ```sh
 cargo install --git ssh://git@github.com/LibreBraille/bread-app.git cargo-bread
@@ -15,6 +15,11 @@ It needs Zig on `PATH`, `cargo install --locked cargo-zigbuild`, and
 `target/bread/APP_VERSION_armv7-3.2.ipk`. `--binary PATH` packages a program built some other
 way instead; `--toolchain NAME` builds with another nightly; `--revision N`, `--out DIR`, `-p`,
 `--bin` and `--manifest-path` do what they do in cargo.
+
+The package passes `breadpkg lint`, and `breadpkg feed` takes it into an Openbread feed for its
+targets. `cargo test -p cargo-bread` runs the generated registry entry through bread-sdk's
+`bread-menu` on a fake reader when a bread-sdk checkout is beside this repository (or in
+`BREAD_SDK`).
 
 ## The readers' FPU
 
@@ -59,67 +64,59 @@ ARM from Thumb code or data, so pass an unstripped build.
 
 | Key | | |
 |---|---|---|
-| `id` | required | the menu activity, 100 to 65535 (see below) |
-| `name` | required | the menu row: letters, digits, spaces and `._-+()`, at most 64 |
+| `app-id` | required | the registry's `app_id`: a reverse-DNS name of your own, such as `com.example.notes` (1 to 96 letters, digits and `._-`, not `com.humanware.`) |
+| `name` | required | the menu row and Baker's name for the activity: letters, digits, spaces and `._-+()`, at most 64 |
+| `menu` | `true` | `false`: no menu row (an app another app opens) |
+| `id` | allocated | a fixed activity, 100 to 65535 but not 1000 to 1999 (system apps'); best left out |
 | `app` | the crate's name (`CRATE-EXAMPLE` for an example) | the package's name on the reader: `a-z`, digits and `-` |
-| `service` | `com.humanware.app.` and `app` with `_` for `-` | the D-Bus name the app owns |
+| `service` | `app` with `_` for `-` | the registry's `service`: the app owns `com.humanware.app.SERVICE` (`a-z`, digits and `_`, at most 48; the full name is accepted too) |
+| `extensions` | none | file types the file manager opens in the app, such as `[".md", ".org"]` |
+| `extensions-mode` | `"fallback"` | `"override"`: take those types from the stock apps too |
 | `args` | none | fixed arguments, one word each |
-| `daemon` | `true` | started at boot by its init script, as Cellshock's apps are; `false`: only from its menu row |
+| `daemon` | `true` | started at boot by its init script, as Cellshock's apps are; `false`: only from the menu |
+| `targets` | all three | the firmware it installs on, by Openbread's names: `braille-reader-2.6.0`, `nls-ereader-3.0.1`, `nls-ereader-3.1.0` |
 | `revision` | 1 | opkg's version is the crate's, `-`, and this |
-| `description`, `maintainer` | the crate's | the package's |
-| `depends` | none | packages besides `bread-app-runtime (>= 0.3-1)` and `bread-menuext (>= 0.1-3)` |
+| `description`, `maintainer`, `license` | the crate's | the package's |
+| `depends` | none | packages besides `bread-app-runtime (>= 0.3-4)` and `bread-menuext (>= 0.3-1)` |
 | `files` | none | `{ "path/in/opt/lib/APP" = "source/file" }`: data the app reads |
-| `checked-simd` | none | functions that use NEON only after checking the CPU (see below) |
+| `checked-simd` | none | functions that use NEON only after checking the CPU (see above) |
 
-Everything is checked against what bread-menuext, the menu's XML, the runtime and the scripts
-accept, since it all ends up in them.
+Everything is checked against what bread-menu and the scripts accept, since one bad value makes
+bread-menu reject the whole registry entry. A daemon without a menu row needs a fixed `id`
+(below).
 
 ## The app
 
-The menu row and the init script start the app through `/opt/lib/APP/launch`, which sets
-`BREAD_APP_NAME`, `BREAD_SERVICE` and `BREAD_ACTIVITY` and runs it with `bread-app-run`. Open the
-app with them:
+Open the app on activity 0, which is the number Baker and bread-menu's launcher pass in
+`BREAD_ACTIVITY`:
 
 ```rust
-let options = Options::from_env().expect("started from its menu row");
+let options = Options::from_env().expect("started by its package's launcher");
 let app = App::open(&Options { widgets: true, ..options })?;
 ```
+
+`Options::from_env` reads the name and D-Bus name the launcher sets (`BREAD_APP_NAME`,
+`BREAD_SERVICE`); `Options::new(name, service)` is the same with them written in.
 
 ## On the reader
 
 | Path | |
 |---|---|
 | `/opt/lib/APP/PROGRAM` | the program |
-| `/opt/lib/APP/launch` | its launcher (above) |
-| `/opt/lib/APP/integrate.sh` | its menu integration |
+| `/opt/lib/APP/launch` | its launcher, the registry's `exec` (above) |
+| `/opt/etc/bread-menu/apps.d/APP.conf` | its registry entry |
 | `/opt/etc/init.d/S81APP` | start (a daemon app), stop, restart |
 
-Installing runs `integrate.sh install`, which is Cellshock's own apps' integration with this
-app's names. It checks the firmware and model, refuses an activity or app id another app holds,
-and writes:
+The control file carries `License` and `Bread-Targets`, and `preinst` refuses other firmware,
+as breadpkg's packages do. `postinst` runs `bread-menu sync --require SERVICE`, which allocates
+the activity and generates the menu row, the `/usr/bin/bread-SERVICE` launcher (with `_` as
+`-`), the app's configuration and its D-Bus policy, and rolls back on failure; then it restarts
+the app, so an upgrade replaces the running copy. Removing the package stops the app and syncs
+without the entry, as bread-sdk's packaging rules say. Menu changes take effect after a reboot.
 
-- the menu row in `/mnt/profile/appmenu.xml` and the user's menu;
-- the app config in `/mnt/profile/appsConfigs`;
-- a launcher in `/usr/bin` (`bread-APP`);
-- the D-Bus policy for `service` in `/etc/dbus-1/system.d`;
-- bread-menuext's registry entry in `/opt/etc/bread-menu/apps.d`.
+The init script starts a daemon through bread-menu's launcher, the only place outside Baker that
+knows an allocated activity (S61bread-menuext syncs before it at boot). With a fixed `id`, it
+runs `launch`, which passes that id.
 
-It records what it changed, and rolls back on any failure. Removing the package stops the app
-and undoes it, keeping files changed since. An upgrade replaces the integration and restarts
-the app. Menu changes take effect after a reboot.
-
-Cellshock plans to ship one integrator in bread-menuext, so that a package carries a manifest
-instead of its own `integrate.sh`. This tool will write that manifest once it exists.
-
-## Activity ids
-
-| Id | App |
-|---|---|
-| 1001 | Package Manager |
-| 1004 | Braille Shell |
-| 1005 | bread-ui's tasks example |
-| 1100 to 1999 | apps meant for others: ask for one so they don't collide |
-| 2000 to 65535 | your own and local builds |
-
-The tool refuses 1001 and 1004. On the reader, `integrate.sh` refuses any id another installed
-app holds.
+Packages from earlier versions of this tool carried their own `integrate.sh`; upgrading one
+runs the old script's `remove` first, so bread-menu takes over cleanly.

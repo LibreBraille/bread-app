@@ -25,7 +25,7 @@ Reader 2.6.0) through Cellshock's `libbread-app.so`. Built on
   batch, so the app redraws before the next key.
 
 ```rust
-let app = App::open(&Options { name, service, activity, width: None, widgets: true })?;
+let app = App::open(&Options { widgets: true, ..Options::new("notes", "com.humanware.app.notes") })?;
 let mut lp = Loop::new(app);
 lp.app().rows(ROOT, &[Row::new(1, "hello"), Row::new(2, text::CLOSE)])?;
 lp.run(|lp, wake| Ok(match wake {
@@ -72,14 +72,17 @@ It reads `[package.metadata.bread]` from the app's `Cargo.toml` (for an example,
 
 ```toml
 [package.metadata.bread]
-id = 1100                            # the menu activity: ask for one (see cargo-bread's README)
+app-id = "com.example.my-app"        # a reverse-DNS name of your own
 name = "my app"                      # the menu row
 # app = "my-app"                     # the package name on the reader (default: the crate's)
-# service = "com.humanware.app.my_app"   # the D-Bus name (default: from `app`)
+# service = "my_app"                 # D-Bus name com.humanware.app.my_app (default: from `app`)
 ```
 
-The app reads what its menu row starts it with from `Options::from_env()`. See
-`cargo-bread/README.md` for everything else it takes and what the package does on the reader.
+The package registers the app with bread-menu (bread-sdk's menu extension), which allocates its
+activity and passes it in `BREAD_ACTIVITY`; activity 0 in `Options` reads it (bread-app-runtime
+0.3-4 and later). `Options::from_env()` also reads the name and D-Bus name the package's
+launcher sets. See `cargo-bread/README.md` for everything else it takes and what the package
+does on the reader.
 
 ## The event loop and the firmware
 
