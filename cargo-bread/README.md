@@ -77,7 +77,7 @@ ARM from Thumb code or data, so pass an unstripped build.
 | `targets` | all three | the firmware it installs on, by Openbread's names: `braille-reader-2.6.0`, `nls-ereader-3.0.1`, `nls-ereader-3.1.0` |
 | `revision` | 1 | opkg's version is the crate's, `-`, and this |
 | `description`, `maintainer`, `license` | the crate's | the package's |
-| `depends` | none | packages besides `bread-app-runtime (>= 0.3-4)` and `bread-menuext (>= 0.3-1)` |
+| `depends` | none | packages besides `bread-app-runtime (>= 0.3-5)` and `bread-menuext (>= 0.3-1)` |
 | `files` | none | `{ "path/in/opt/lib/APP" = "source/file" }`: data the app reads |
 | `checked-simd` | none | functions that use NEON only after checking the CPU (see above) |
 

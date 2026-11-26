@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 /// Activities 1000-1999 are reserved for system apps (Cellshock's and the NLS editors').
 const SYSTEM_IDS: std::ops::RangeInclusive<u32> = 1000..=1999;
 /// Activity 0 and a registry entry without `id` need runtime 0.3-4 and bread-menuext 0.3-1.
-const DEPENDS: [&str; 2] = ["bread-app-runtime (>= 0.3-4)", "bread-menuext (>= 0.3-1)"];
+const DEPENDS: [&str; 2] = ["bread-app-runtime (>= 0.3-5)", "bread-menuext (>= 0.3-1)"];
 
 /// The firmware a package installs on, by Openbread's target names (breadpkg's targets.json):
 /// `model/product/version` patterns as `readEeprom -m` and /etc/sw-versions give them.
