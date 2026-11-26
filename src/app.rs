@@ -67,6 +67,18 @@ fn last_error() -> Error {
     Error(if message.is_empty() { "the Bread runtime failed".into() } else { message })
 }
 fn check(result: c_int) -> Result<c_int> { if result < 0 { Err(last_error()) } else { Ok(result) } }
+
+type MoveRow = unsafe extern "C" fn(*mut sys::BreadApp, u32, usize, usize) -> c_int;
+
+/// `bread_app_move_row`, from runtime 0.3-5, looked up when first needed: linking it would stop
+/// the app loading on an older runtime.
+fn move_row_fn() -> Option<MoveRow> {
+    static FN: std::sync::OnceLock<Option<MoveRow>> = std::sync::OnceLock::new();
+    *FN.get_or_init(|| {
+        let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"bread_app_move_row".as_ptr()) };
+        (!p.is_null()).then(|| unsafe { std::mem::transmute::<*mut libc::c_void, MoveRow>(p) })
+    })
+}
 fn cstring(s: &str) -> Result<CString> { CString::new(s).map_err(|_| Error(format!("text contains a NUL byte: {s:?}"))) }
 
 /// Text the runtime fills in like `snprintf` (it returns the full length): retried at that length.
@@ -85,6 +97,10 @@ fn read_text(mut fill: impl FnMut(*mut c_char, usize) -> c_int) -> Result<String
 impl App {
     /// The SDK ABI of the loaded runtime; this crate needs [`sys::BREAD_APP_ABI_VERSION`].
     pub fn sdk_abi() -> u32 { unsafe { sys::bread_app_abi_version() } }
+    /// Whether the runtime has 0.3-5's live forms: a form's widgets removed and moved while it
+    /// shows ([`App::remove_row`], [`App::move_row`]), the cursor put on its confirm and cancel rows,
+    /// and a text field set while it is being edited (before, the next poll failed).
+    pub fn live_forms() -> bool { move_row_fn().is_some() }
     /// Whether this firmware is supported and its translator answers, without opening an app.
     pub fn probe() -> bool { unsafe { sys::bread_app_probe() != 0 } }
     /// The display's braille cells, if it reports a supported width (20 or 40).
@@ -288,6 +304,12 @@ impl App {
     }
     pub fn remove_row(&mut self, screen: ScreenId, index: usize) -> Result<()> {
         check(unsafe { sys::bread_app_remove_row(self.raw(), screen.0, index) }).map(drop)
+    }
+    /// Move the row or widget at `from` to `to`, the cursor staying on the row it was on. Needs
+    /// runtime 0.3-5 ([`App::live_forms`]).
+    pub fn move_row(&mut self, screen: ScreenId, from: usize, to: usize) -> Result<()> {
+        let Some(move_row) = move_row_fn() else { return Err(Error("moving a row needs bread-app-runtime 0.3-5".into())) };
+        check(unsafe { move_row(self.raw(), screen.0, from, to) }).map(drop)
     }
     pub fn cursor(&mut self, screen: ScreenId, index: usize) -> Result<()> {
         check(unsafe { sys::bread_app_cursor(self.raw(), screen.0, index) }).map(drop)
