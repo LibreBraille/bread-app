@@ -32,9 +32,9 @@ impl Options {
     }
 
     /// [`Options::new`] with the D-Bus name and name in `BREAD_SERVICE` and `BREAD_APP_NAME`, as
-    /// the launcher of a package from `cargo bread package` sets them. `None` without
-    /// `BREAD_SERVICE`: the app was started some other way. The name defaults to the service's
-    /// last element.
+    /// bread-menu's launcher passes them from the app's registry entry (bread-menuext 0.3-2).
+    /// `None` without `BREAD_SERVICE`: the app was started some other way. The name defaults to
+    /// the service's last element.
     pub fn from_env() -> Option<Options> {
         let var = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
         let service = var("BREAD_SERVICE")?;
