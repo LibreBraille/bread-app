@@ -159,7 +159,7 @@ mod tests {
             service: "notes".into(), extensions: vec![".md".into(), ".org".into()], extensions_override: false,
             args: vec!["--daemon".into()], daemon: true, version: "0.2.0-1".into(), description: "Notes".into(),
             maintainer: "A B".into(), license: Some("MIT".into()),
-            depends: vec!["bread-app-runtime (>= 0.3-4)".into(), "bread-menuext (>= 0.3-1)".into()],
+            depends: vec!["bread-app-runtime (>= 0.3-5)".into(), "bread-menuext (>= 0.3-1)".into()],
             targets: vec!["nls-ereader-3.1.0".into(), "braille-reader-2.6.0".into()],
             program: "notes".into(), files: vec![], checked_simd: vec![] }
     }
@@ -200,7 +200,7 @@ mod tests {
     fn the_control_file_and_scripts() {
         let c = control(&config(), 10);
         let control = text(&c, "control");
-        assert!(control.contains("Depends: bread-app-runtime (>= 0.3-4), bread-menuext (>= 0.3-1)\nLicense: MIT\n"));
+        assert!(control.contains("Depends: bread-app-runtime (>= 0.3-5), bread-menuext (>= 0.3-1)\nLicense: MIT\n"));
         assert!(control.contains("Bread-Targets: nls-ereader-3.1.0 braille-reader-2.6.0\n"));
         assert!(text(&c, "preinst").ends_with("if [ -x /opt/lib/notes/integrate.sh ]; then /opt/lib/notes/integrate.sh remove; fi\n"));
         assert!(text(&c, "postinst").contains("/bin/sh /opt/lib/bread-menuext/bread-menu sync --require notes || status=$?\n"));
