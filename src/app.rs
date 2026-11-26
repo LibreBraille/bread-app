@@ -109,15 +109,26 @@ impl App {
 
     // ---- input, events, state ------------------------------------------------------------
 
-    /// Pump the firmware for up to `timeout` and take a surface's next input, if any. Read the
-    /// widget screens' events with [`App::next_event`] after every poll.
+    /// Pump the firmware, waiting up to `timeout` for something to happen if nothing has, and
+    /// take a surface's next input, if any. Read the widget screens' events with
+    /// [`App::next_event`] after every poll.
     pub fn poll(&mut self, timeout: Duration) -> Result<Option<Input>> {
         let mut input = sys::BrtInput::default();
-        let ms = timeout.as_millis().min(1000) as c_int;
+        let ms = timeout.as_millis().min(i32::MAX as u128) as c_int;
         match check(unsafe { sys::bread_app_poll(self.raw(), ms, &mut input) })? {
             0 => Ok(None),
             _ => Ok(Input::from_sys(&input)),
         }
+    }
+    /// What to wait on before polling again: the runtime's descriptors (readable, or as their
+    /// `events` say), to wait on with the app's own, and how long until a poll is due without
+    /// any of them (`None`: until one is). Then [`App::poll`] with zero.
+    pub fn poll_fds(&mut self) -> Result<(Vec<libc::pollfd>, Option<Duration>)> {
+        let mut fds = [sys::PollFd::default(); 4];
+        let mut timeout: c_int = -1;
+        let n = check(unsafe { sys::bread_app_poll_fds(self.raw(), fds.as_mut_ptr(), fds.len(), &mut timeout) })? as usize;
+        let fds = fds[..n.min(fds.len())].iter().map(|p| libc::pollfd { fd: p.fd, events: p.events, revents: 0 }).collect();
+        Ok((fds, u64::try_from(timeout).ok().map(Duration::from_millis)))
     }
     /// The next event gathered by the last poll.
     pub fn next_event(&mut self) -> Result<Option<Event>> {

@@ -8,7 +8,8 @@ license = "MIT"
 publish = false
 
 [dependencies]
-bread-sys = { git = "ssh://git@github.com/LibreBraille/bread-sys.git" }
+# bread-sys's poll-fds branch until it is merged: back to main then.
+bread-sys = { git = "ssh://git@github.com/LibreBraille/bread-sys.git", branch = "poll-fds" }
 libc = "0.2"
 
 [workspace]
