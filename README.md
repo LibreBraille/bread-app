@@ -49,40 +49,28 @@ CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUSTFLAGS="-C target-feature=-neon,-d
   --target armv7-unknown-linux-gnueabihf.2.26 --example demo
 ```
 
-`cargo bread package` (below) does this for an app, and checks the result.
+`cargo bread build` (below) does this for an app, and checks the result.
 
 bread-sys is a private LibreBraille repository fetched over SSH: build where your GitHub SSH key
 works, or with `--config net.git-fetch-with-cli=true` if cargo's own SSH can't use your agent.
 An app also needs the run path `/opt/lib/bread-app-runtime` (see bread-sys's README) and a
-package that registers it with the firmware's menu: `cargo bread package` builds one (below).
+package that registers it with the firmware's menu (below).
 
 ## Packaging
 
-`cargo-bread` (in this repository) builds an app for the reader and packages it as an `.ipk`
-for Cellshock's Entware, with its menu row (through bread-menuext) and its D-Bus name:
+An app's package is a [breadpkg](https://github.com/LibreBraille/breadpkg) recipe. `cargo-bread`
+(in this repository) builds the program for the readers' FPU and checks it, and the recipe's
+`menu` and `boot` steps give the app its menu row, D-Bus name and boot hook:
 
 ```sh
 cargo install --git ssh://git@github.com/LibreBraille/bread-app.git cargo-bread
-cargo bread package                  # the package's binary
-cargo bread package --example tasks  # or an example
+breadpkg build      # in the app's directory, whose package.yaml runs `cargo bread build`
 ```
 
-It reads `[package.metadata.bread]` from the app's `Cargo.toml` (for an example,
-`[package.metadata.bread.examples.NAME]`):
-
-```toml
-[package.metadata.bread]
-app-id = "com.example.my-app"        # a reverse-DNS name of your own
-name = "my app"                      # the menu row
-# app = "my-app"                     # the package name on the reader (default: the crate's)
-# service = "my_app"                 # D-Bus name com.humanware.app.my_app (default: from `app`)
-```
-
-The package registers the app with bread-menu (bread-sdk's menu extension), which allocates its
-activity and passes it in `BREAD_ACTIVITY`; activity 0 in `Options` reads it (bread-app-runtime
-0.3-4 and later). `Options::from_env()` also reads the name and D-Bus name the package's
-launcher sets. See `cargo-bread/README.md` for everything else it takes and what the package
-does on the reader.
+See `cargo-bread/README.md` for the recipe. bread-menu (bread-sdk's menu extension) allocates the
+app's activity, and its launcher passes it in `BREAD_ACTIVITY`, which activity 0 in `Options` reads
+(bread-app-runtime 0.3-4 and later), and the app's name and D-Bus name in `BREAD_APP_NAME` and
+`BREAD_SERVICE`, which `Options::from_env()` reads (bread-menuext 0.3-2).
 
 ## The event loop and the firmware
 

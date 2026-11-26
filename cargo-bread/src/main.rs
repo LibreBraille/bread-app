@@ -1,9 +1,8 @@
-//! `cargo bread package`: build a Bread app for the reader and package it for Cellshock's
-//! Entware, with its bread-menu registry entry (menu row, activity, D-Bus name). See README.md.
+//! `cargo bread build`: build a Bread app's program for the readers' FPU, check it has nothing the
+//! FPU lacks, and strip it, for a breadpkg recipe to package. `cargo bread check` checks a program
+//! built some other way. See README.md.
 mod config;
 mod fpscan;
-mod ipk;
-mod scripts;
 
 use config::{Config, Target};
 use serde_json::Value;
@@ -20,19 +19,22 @@ const GLIBC: &str = "2.26";
 const RUSTFLAGS: [&str; 2] = ["-C", "target-feature=-neon,-d32,+vfp4d16"];
 
 const USAGE: &str = "\
-Build a Bread app for the reader and package it for Cellshock.
+Build a Bread app's program for the reader, for a breadpkg recipe to package.
 
-Usage: cargo bread package [OPTIONS]
+Usage: cargo bread build [OPTIONS]
+       cargo bread check [OPTIONS] PROGRAM
+
+build builds the program for the readers' FPU, refuses it if it has instructions the FPU lacks,
+strips it and writes it to --out. check only checks PROGRAM, an unstripped build made some other
+way (checked-simd comes from the crate's metadata).
 
 Options:
-      --bin NAME            the binary to package (when the crate has several)
-      --example NAME        an example instead, from [package.metadata.bread.examples.NAME]
+      --bin NAME            the binary (when the crate has several)
+      --example NAME        an example instead
   -p, --package NAME        the package in a workspace
       --manifest-path PATH  its Cargo.toml
-      --binary PATH         package this already-built program instead of building
-      --revision N          the package revision (default: the metadata's, or 1)
       --toolchain NAME      the nightly toolchain to build with (default: nightly)
-      --out DIR             where to write the .ipk (default: TARGET_DIR/bread)
+  -o, --out PATH            where to write the stripped program (default: TARGET_DIR/bread/PROGRAM)
   -h, --help
 ";
 
@@ -40,8 +42,6 @@ struct Args {
     target: Target,
     package: Option<String>,
     manifest: Option<PathBuf>,
-    binary: Option<PathBuf>,
-    revision: Option<u32>,
     out: Option<PathBuf>,
     toolchain: String,
 }
@@ -58,13 +58,15 @@ fn main() -> ExitCode {
 
 fn run(args: Vec<String>) -> Result<(), String> {
     let mut args = args.into_iter();
-    match args.next().as_deref() {
-        Some("package") => {}
+    let command = match args.next().as_deref() {
+        Some(c @ ("build" | "check")) => c.to_string(),
+        Some("package") => return Err("`cargo bread package` is gone: an app's package is a breadpkg recipe now, whose \
+            pipeline runs `cargo bread build` (see cargo-bread's README)".into()),
         Some("-h" | "--help") | None => { print!("{USAGE}"); return Ok(()); }
-        Some(other) => return Err(format!("unknown command {other}; try `cargo bread package`")),
-    }
-    let mut a = Args { target: Target::Bin(None), package: None, manifest: None, binary: None, revision: None, out: None,
-        toolchain: "nightly".into() };
+        Some(other) => return Err(format!("unknown command {other}; try `cargo bread build`")),
+    };
+    let mut a = Args { target: Target::Bin(None), package: None, manifest: None, out: None, toolchain: "nightly".into() };
+    let mut program = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -72,53 +74,55 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "--example" => a.target = Target::Example(value()?),
             "-p" | "--package" => a.package = Some(value()?),
             "--manifest-path" => a.manifest = Some(value()?.into()),
-            "--binary" => a.binary = Some(value()?.into()),
-            "--revision" => a.revision = Some(value()?.parse().map_err(|_| "--revision takes a number")?),
-            "--out" => a.out = Some(value()?.into()),
+            "-o" | "--out" => a.out = Some(value()?.into()),
             "--toolchain" => a.toolchain = value()?,
             "-h" | "--help" => { print!("{USAGE}"); return Ok(()); }
+            other if command == "check" && program.is_none() && !other.starts_with('-') => program = Some(PathBuf::from(other)),
             other => return Err(format!("unknown option {other}")),
         }
     }
-    package(a)
+    match (command.as_str(), program) {
+        ("check", Some(program)) => check(a, &program),
+        ("check", None) => Err("cargo bread check needs the program to check".into()),
+        _ => build_program(a),
+    }
 }
 
 fn cargo() -> Command { Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())) }
 
-fn package(a: Args) -> Result<(), String> {
+/// The package's metadata, its config, and cargo's target directory.
+fn load(a: &Args) -> Result<(Value, Config, PathBuf), String> {
     let mut metadata = cargo();
     metadata.args(["metadata", "--format-version", "1", "--no-deps"]);
     if let Some(m) = &a.manifest { metadata.arg("--manifest-path").arg(m); }
     let meta: Value = serde_json::from_slice(&output(metadata)?).map_err(|e| format!("cargo metadata: {e}"))?;
-    let package = find_package(&meta, &a)?;
-    let config = Config::from_package(package, &a.target, a.revision)?;
+    let package = find_package(&meta, a)?.clone();
+    let config = Config::from_package(&package, &a.target)?;
     let target_dir = PathBuf::from(meta["target_directory"].as_str().ok_or("cargo metadata gave no target directory")?);
+    Ok((package, config, target_dir))
+}
 
-    let (binary, objcopy) = match &a.binary {
-        Some(path) => (path.clone(), None),
-        None => { let (binary, objcopy) = build(package, &a, &config, &target_dir)?; (binary, Some(objcopy)) }
-    };
-    let mut program = std::fs::read(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
+fn build_program(a: Args) -> Result<(), String> {
+    let (package, config, target_dir) = load(&a)?;
+    let (binary, objcopy) = build(&package, &a, &config, &target_dir)?;
+    let program = std::fs::read(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
     check_elf(&program).map_err(|e| format!("{}: {e}", binary.display()))?;
     check_fpu(&program, &config).map_err(|e| format!("{}: {e}", binary.display()))?;
-    if let Some(objcopy) = objcopy { program = strip(&objcopy, &binary)?; }
-    let mut extra = Vec::new();
-    for (to, from) in &config.files {
-        let data = std::fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
-        extra.push((to.clone(), data, mode_of(from)));
+    let out = a.out.clone().unwrap_or_else(|| target_dir.join("bread").join(&config.program));
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let data = scripts::data(&config, program, extra);
-    let size = data.values().map(|(d, _)| d.len()).sum();
-    let ipk = ipk::package(&scripts::control(&config, size), &data)?;
-    let out_dir = a.out.unwrap_or_else(|| target_dir.join("bread"));
-    std::fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
-    let out = out_dir.join(format!("{}_{}_armv7-3.2.ipk", config.app, config.version));
-    std::fs::write(&out, ipk).map_err(|e| format!("{}: {e}", out.display()))?;
+    strip(&objcopy, &binary, &out)?;
     println!("{}", out.display());
-    let activity = config.id.map_or("allocated on install".into(), |id| id.to_string());
-    let row = if config.menu { format!("menu row \"{}\"", config.name) } else { "no menu row".into() };
-    eprintln!("{} ({row}, activity {activity}), D-Bus name {}; menu changes take effect after a reboot.",
-              config.app_id, config.bus_name());
+    Ok(())
+}
+
+fn check(a: Args, path: &Path) -> Result<(), String> {
+    let (_, config, _) = load(&a)?;
+    let program = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    check_elf(&program).map_err(|e| format!("{}: {e}", path.display()))?;
+    check_fpu(&program, &config).map_err(|e| format!("{}: {e}", path.display()))?;
+    eprintln!("{}: nothing the readers' FPU lacks", path.display());
     Ok(())
 }
 
@@ -188,15 +192,12 @@ fn build(package: &Value, a: &Args, config: &Config, target_dir: &Path) -> Resul
     Ok((built, objcopy))
 }
 
-/// The program without its symbols and debug information.
-fn strip(objcopy: &Path, binary: &Path) -> Result<Vec<u8>, String> {
-    let out = binary.with_extension("stripped");
-    let status = Command::new(objcopy).arg("--strip-all").arg(binary).arg(&out).status()
+/// The program without its symbols and debug information, at OUT.
+fn strip(objcopy: &Path, binary: &Path, out: &Path) -> Result<(), String> {
+    let status = Command::new(objcopy).arg("--strip-all").arg(binary).arg(out).status()
         .map_err(|e| format!("{}: {e}", objcopy.display()))?;
     if !status.success() { return Err(format!("llvm-objcopy --strip-all {} failed", binary.display())); }
-    let data = std::fs::read(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let _ = std::fs::remove_file(&out);
-    Ok(data)
+    Ok(())
 }
 
 /// Refuses what the reader's FPU would stop on (see fpscan).
@@ -213,7 +214,7 @@ fn check_fpu(program: &[u8], config: &Config) -> Result<(), String> {
         text.push_str(&format!("\n  {}: {} at {:#x}", place, f.kind, f.addr));
         seen.push((place, f.kind));
     }
-    text.push_str("\nBuild it with `cargo bread package`, which builds std for the reader. A function that checks \
+    text.push_str("\nBuild it with `cargo bread build`, which builds std for the reader. A function that checks \
         the CPU before using NEON, as ring's do, can be listed in `checked-simd`.");
     if !report.symbols { text.push_str("\n(It has no symbol table, so data in its code may have been read as code: pass an unstripped build.)"); }
     Err(text)
@@ -234,18 +235,10 @@ fn check_elf(data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(unix)]
-fn mode_of(path: &Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    match std::fs::metadata(path) { Ok(m) if m.permissions().mode() & 0o111 != 0 => 0o755, _ => 0o644 }
-}
-#[cfg(not(unix))]
-fn mode_of(_: &Path) -> u32 { 0o644 }
-
 #[cfg(test)]
 mod tests {
     #[test]
-    fn only_arm_programs_are_packaged() {
+    fn only_arm_programs_are_taken() {
         let mut elf = vec![0u8; 64];
         elf[..4].copy_from_slice(b"\x7fELF");
         (elf[4], elf[5], elf[18]) = (1, 1, 40);

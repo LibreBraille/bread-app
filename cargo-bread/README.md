@@ -1,25 +1,21 @@
 # cargo-bread
 
-`cargo bread package` builds a Bread app for HumanWare braille readers and packages it as an
-`.ipk` for Cellshock's Entware: the program and its registry entry for bread-menu (bread-sdk's
-menu extension), which gives it a row in the firmware's menu, an activity and its D-Bus name.
+`cargo bread build` builds a Bread app's program for HumanWare braille readers: for their FPU,
+with the firmware's glibc, checked for instructions the FPU lacks, and stripped. Packaging it is
+[breadpkg](https://github.com/LibreBraille/breadpkg)'s: the app's recipe runs `cargo bread build`
+and installs the program, and breadpkg's `menu` and `boot` steps give it its menu row, D-Bus name
+and boot hook.
 
 ```sh
 cargo install --git ssh://git@github.com/LibreBraille/bread-app.git cargo-bread
-cargo bread package                    # the crate's binary
-cargo bread package --example tasks    # an example
+cargo bread build                                  # the crate's binary
+cargo bread build --example tasks -o dist/tasks    # an example
 ```
 
 It needs Zig on `PATH`, `cargo install --locked cargo-zigbuild`, and
-`rustup toolchain install nightly --component rust-src --component llvm-tools`. It writes
-`target/bread/APP_VERSION_armv7-3.2.ipk`. `--binary PATH` packages a program built some other
-way instead; `--toolchain NAME` builds with another nightly; `--revision N`, `--out DIR`, `-p`,
-`--bin` and `--manifest-path` do what they do in cargo.
-
-The package passes `breadpkg lint`, and `breadpkg feed` takes it into an Openbread feed for its
-targets. `cargo test -p cargo-bread` runs the generated registry entry through bread-sdk's
-`bread-menu` on a fake reader when a bread-sdk checkout is beside this repository (or in
-`BREAD_SDK`).
+`rustup toolchain install nightly --component rust-src --component llvm-tools`. It writes the
+stripped program to `-o PATH` (default `target/bread/PROGRAM`) and prints where. `--toolchain
+NAME` builds with another nightly; `--bin`, `-p` and `--manifest-path` do what they do in cargo.
 
 ## The readers' FPU
 
@@ -54,69 +50,67 @@ Each instruction is placed by the symbols before it: the function holding it, or
 assembly whose functions have no size, the nearest function and any labels after it (ring's
 `._mainloop in ring_core_0_17_14__x25519_NEON`). A pattern may match the function or a label.
 
-A program passed with `--binary` is checked too; without its symbol table the check can't tell
-ARM from Thumb code or data, so pass an unstripped build.
+`cargo bread check PROGRAM` runs the same check on a program built some other way; without its
+symbol table the check can't tell ARM from Thumb code or data, so pass an unstripped build.
 
 ## What it reads
 
-`[package.metadata.bread]` in the app's `Cargo.toml`; for an example,
-`[package.metadata.bread.examples.NAME]`:
+Only `checked-simd`, in `[package.metadata.bread]` or, for an example,
+`[package.metadata.bread.examples.NAME]` (see above). Everything about the package is the
+recipe's. Before 0.2 this tool packaged apps itself (`cargo bread package`), from more keys in
+that table; it now refuses them, pointing here.
 
-| Key | | |
-|---|---|---|
-| `app-id` | required | the registry's `app_id`: a reverse-DNS name of your own, such as `com.example.notes` (1 to 96 letters, digits and `._-`, not `com.humanware.`) |
-| `name` | required | the menu row and Baker's name for the activity: letters, digits, spaces and `._-+()`, at most 64 |
-| `menu` | `true` | `false`: no menu row (an app another app opens) |
-| `id` | allocated | a fixed activity, 100 to 65535 but not 1000 to 1999 (system apps'); best left out |
-| `app` | the crate's name (`CRATE-EXAMPLE` for an example) | the package's name on the reader: `a-z`, digits and `-` |
-| `service` | `app` with `_` for `-` | the registry's `service`: the app owns `com.humanware.app.SERVICE` (`a-z`, digits and `_`, at most 48; the full name is accepted too) |
-| `extensions` | none | file types the file manager opens in the app, such as `[".md", ".org"]` |
-| `extensions-mode` | `"fallback"` | `"override"`: take those types from the stock apps too |
-| `args` | none | fixed arguments, one word each |
-| `daemon` | `true` | started at boot by its init script, as Cellshock's apps are; `false`: only from the menu |
-| `targets` | all three | the firmware it installs on, by Openbread's names: `braille-reader-2.6.0`, `nls-ereader-3.0.1`, `nls-ereader-3.1.0` |
-| `revision` | 1 | opkg's version is the crate's, `-`, and this |
-| `description`, `maintainer`, `license` | the crate's | the package's |
-| `depends` | none | packages besides `bread-app-runtime (>= 0.3-5)` and `bread-menuext (>= 0.3-1)` |
-| `files` | none | `{ "path/in/opt/lib/APP" = "source/file" }`: data the app reads |
-| `checked-simd` | none | functions that use NEON only after checking the CPU (see above) |
+## The app's recipe
 
-Everything is checked against what bread-menu and the scripts accept, since one bad value makes
-bread-menu reject the whole registry entry. A daemon without a menu row needs a fixed `id`
-(below).
+A `package.yaml` beside the app's `Cargo.toml`, for `breadpkg build`:
+
+```yaml
+package:
+  name: notes
+  version: "0.2.0-1"
+  arch: armv7-3.2
+  abi: firmware
+  description: Notes on the braille display.
+  maintainer: Your Name <you@example.com>
+  license: MIT
+  reboot-required: true
+  depends:
+    - bread-app-runtime >= 0.3-5
+    - bread-menuext >= 0.3-2
+  targets: [braille-reader-2.6.0, nls-ereader-3.0.1, nls-ereader-3.1.0]
+
+pipeline:
+  - runs: cargo bread build --manifest-path $workdir/Cargo.toml -o $srcdir/notes
+  - uses: install
+    with: {from: $srcdir/notes, to: /opt/lib/notes/notes, mode: "0755"}
+  - uses: menu
+    with:
+      app_id: com.example.notes
+      name: notes
+      exec: /opt/bin/bread-app-run /opt/lib/notes/notes
+      service: notes
+  - uses: boot
+```
+
+- `bread-app-runtime >= 0.3-5`: bread-app needs it.
+- `bread-menuext >= 0.3-2`: its launcher passes the app's D-Bus name and name, which
+  `Options::from_env` reads.
+- `boot` starts the app at boot; `with: {start: menu}` leaves that to the menu, where Baker
+  starts it when it is first chosen. Either way removing the package stops it, and an upgrade
+  restarts it.
+
+See breadpkg's `docs/recipe.md` for the steps' fields (a menu entry's file types, a fixed
+activity, an app without a menu row).
 
 ## The app
 
-Open the app on activity 0, which is the number Baker and bread-menu's launcher pass in
-`BREAD_ACTIVITY`:
+Open the app on activity 0, the number Baker and bread-menu's launcher pass in
+`BREAD_ACTIVITY`, with the name and D-Bus name the launcher passes in `BREAD_APP_NAME` and
+`BREAD_SERVICE` (bread-menuext 0.3-2):
 
 ```rust
-let options = Options::from_env().expect("started by its package's launcher");
+let options = Options::from_env().expect("started by bread-menu's launcher");
 let app = App::open(&Options { widgets: true, ..options })?;
 ```
 
-`Options::from_env` reads the name and D-Bus name the launcher sets (`BREAD_APP_NAME`,
-`BREAD_SERVICE`); `Options::new(name, service)` is the same with them written in.
-
-## On the reader
-
-| Path | |
-|---|---|
-| `/opt/lib/APP/PROGRAM` | the program |
-| `/opt/lib/APP/launch` | its launcher, the registry's `exec` (above) |
-| `/opt/etc/bread-menu/apps.d/APP.conf` | its registry entry |
-| `/opt/etc/init.d/S81APP` | start (a daemon app), stop, restart |
-
-The control file carries `License` and `Bread-Targets`, and `preinst` refuses other firmware,
-as breadpkg's packages do. `postinst` runs `bread-menu sync --require SERVICE`, which allocates
-the activity and generates the menu row, the `/usr/bin/bread-SERVICE` launcher (with `_` as
-`-`), the app's configuration and its D-Bus policy, and rolls back on failure; then it restarts
-the app, so an upgrade replaces the running copy. Removing the package stops the app and syncs
-without the entry, as bread-sdk's packaging rules say. Menu changes take effect after a reboot.
-
-The init script starts a daemon through bread-menu's launcher, the only place outside Baker that
-knows an allocated activity (S61bread-menuext syncs before it at boot). With a fixed `id`, it
-runs `launch`, which passes that id.
-
-Packages from earlier versions of this tool carried their own `integrate.sh`; upgrading one
-runs the old script's `remove` first, so bread-menu takes over cleanly.
+`Options::new(name, service)` is the same with them written in.
