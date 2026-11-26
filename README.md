@@ -86,10 +86,11 @@ does on the reader.
 
 ## The event loop and the firmware
 
-The runtime pumps the firmware from `bread_app_poll`, which sleeps rather than waiting on a file
-descriptor. So while file descriptors are watched, the loop waits on them for at most one tick
-(20 ms, as Cellshock's C apps do) and then pumps the firmware. Exposing the runtime's D-Bus
-descriptor would let the loop block on both at once; that's a possible runtime addition.
+The runtime pumps the firmware from `bread_app_poll`. Between turns, `Loop` sleeps until
+something happens: it waits on the runtime's descriptors (`App::poll_fds`: a wake-up descriptor the
+firmware's key thread and callbacks signal, and the D-Bus connections) together with the watched
+ones, until the earliest of its timers and the runtime's own next deadline, and then polls with
+zero. An idle app doesn't wake at all. This needs bread-app-runtime 0.3-5.
 
 ## Testing
 

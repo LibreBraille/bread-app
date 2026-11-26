@@ -66,17 +66,14 @@ impl Timers {
 /// Runs an [`App`]: see [`Loop::run`].
 pub struct Loop {
     app: App,
-    tick: Duration,
     watches: Vec<(RawFd, Token)>,
     timers: Timers,
 }
 
 impl Loop {
-    pub fn new(app: App) -> Loop { Loop { app, tick: Duration::from_millis(20), watches: Vec::new(), timers: Timers::default() } }
+    pub fn new(app: App) -> Loop { Loop { app, watches: Vec::new(), timers: Timers::default() } }
     pub fn app(&mut self) -> &mut App { &mut self.app }
     pub fn into_app(self) -> App { self.app }
-    /// How often the firmware is pumped while the loop waits (20 ms by default, as the C apps do).
-    pub fn set_tick(&mut self, tick: Duration) { self.tick = tick.max(Duration::from_millis(1)); }
 
     /// Wake with [`Wake::Readable`] while `fd` is readable. It must stay open until unwatched.
     pub fn watch(&mut self, fd: &impl AsRawFd, token: Token) { self.watches.push((fd.as_raw_fd(), token)); }
@@ -92,18 +89,18 @@ impl Loop {
 
     /// Call `wake` for everything that happens until it returns [`Flow::Quit`] or fails. The
     /// app's keys come in order and in batches; a state change ends a batch, so the app draws
-    /// its top screen again before the next key.
+    /// its top screen again before the next key. Between, it sleeps until something happens: the
+    /// runtime's descriptors and the watched ones are waited on together, until the earliest of
+    /// a timer and the runtime's own next deadline.
     pub fn run(&mut self, mut wake: impl FnMut(&mut Loop, Wake) -> Result<Flow>) -> Result<()> {
         loop {
+            let (mut fds, due) = self.app.poll_fds()?;
+            let runtime = fds.len();
+            fds.extend(self.watches.iter().map(|&(fd, _)| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }));
             let now = Instant::now();
-            let wait = self.timers.next_due().map_or(self.tick, |due| due.saturating_duration_since(now).min(self.tick));
-            let mut readable = Vec::new();
-            let mut input = if self.watches.is_empty() {
-                self.app.poll(wait)?
-            } else {
-                readable = self.wait_readable(wait);
-                self.app.poll(Duration::ZERO)?
-            };
+            let wait = [due, self.timers.next_due().map(|at| at.saturating_duration_since(now))].into_iter().flatten().min();
+            let readable = wait_readable(&mut fds, wait, &self.watches, runtime);
+            let mut input = self.app.poll(Duration::ZERO)?;
             for _ in 0..64 {
                 let Some(key) = input else { break };
                 if wake(self, Wake::Input(key))? == Flow::Quit { return Ok(()); }
@@ -122,12 +119,14 @@ impl Loop {
         }
     }
 
-    fn wait_readable(&self, wait: Duration) -> Vec<Token> {
-        let mut fds: Vec<libc::pollfd> = self.watches.iter().map(|&(fd, _)| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
-        let ms = wait.as_millis().min(i32::MAX as u128) as libc::c_int;
-        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) } <= 0 { return Vec::new(); }
-        fds.iter().zip(&self.watches).filter(|(p, _)| p.revents != 0).map(|(_, &(_, t))| t).collect()
-    }
+}
+
+/// Wait on `fds` (the runtime's first `runtime`, then the watches') for up to `wait` (`None`: until
+/// one is ready), rounded up to whole milliseconds; the watches that became readable.
+fn wait_readable(fds: &mut [libc::pollfd], wait: Option<Duration>, watches: &[(RawFd, Token)], runtime: usize) -> Vec<Token> {
+    let ms = wait.map_or(-1, |w| w.as_micros().div_ceil(1000).min(i32::MAX as u128) as libc::c_int);
+    if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) } <= 0 { return Vec::new(); }
+    fds[runtime..].iter().zip(watches).filter(|(p, _)| p.revents != 0).map(|(_, &(_, t))| t).collect()
 }
 
 #[cfg(test)]
