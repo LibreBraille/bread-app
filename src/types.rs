@@ -39,11 +39,22 @@ pub struct SurfaceFlags {
     pub raw_terminal: bool,
     /// Editing keys (Backspace, Delete, Tab, Enter, Space) are commands and text.
     pub editing: bool,
+    /// Typed cells arrive untranslated, as [`Input::Text`] in the braille block (U+2800 plus the
+    /// dots), for [`crate::App::backtranslate_cells`] to translate together (bread-app-runtime 0.3-5).
+    pub raw_cells: bool,
+    /// With `editing`, the firmware's editing keys arrive as [`Input::Raw`], to name with
+    /// [`crate::App::input_command`] (bread-app-runtime 0.3-5).
+    pub edit_keys: bool,
+    /// More than 128 unread keys are dropped with an [`Input::State`] instead of failing every
+    /// later poll (bread-app-runtime 0.3-5).
+    pub recover_overflow: bool,
 }
 impl SurfaceFlags {
     pub(crate) fn bits(self) -> u32 {
         (self.can_back as u32 * sys::BRT_CAN_BACK) | (self.dismiss_any as u32 * sys::BRT_DISMISS_ANY)
             | (self.raw_terminal as u32 * sys::BRT_RAW_TERMINAL) | (self.editing as u32 * sys::BRT_EDITING)
+            | (self.raw_cells as u32 * sys::BRT_RAW_CELLS) | (self.edit_keys as u32 * sys::BRT_EDIT_KEYS)
+            | (self.recover_overflow as u32 * sys::BRT_RECOVER_OVERFLOW)
     }
 }
 
@@ -285,6 +296,8 @@ mod tests {
     #[test]
     fn flags_map_to_the_sdk_bits() {
         assert_eq!(SurfaceFlags { can_back: true, editing: true, ..Default::default() }.bits(), sys::BRT_CAN_BACK | sys::BRT_EDITING);
+        assert_eq!(SurfaceFlags { raw_cells: true, edit_keys: true, recover_overflow: true, ..Default::default() }.bits(),
+                   sys::BRT_RAW_CELLS | sys::BRT_EDIT_KEYS | sys::BRT_RECOVER_OVERFLOW);
         assert_eq!(WaitFlags { percent: true, step: false }.bits(), sys::BRT_WAIT_PERCENT);
         assert_eq!(TextFlags { numeric: true, ..Default::default() }.bits(), sys::BRT_TEXT_NUMERIC);
     }
