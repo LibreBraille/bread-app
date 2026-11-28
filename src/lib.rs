@@ -9,10 +9,12 @@
 //! `Send` nor `Sync`.
 
 mod app;
+mod braille;
 mod event_loop;
 mod types;
 
 pub use app::{App, Options, Presented};
+pub use braille::{Braille, TextAt};
 pub use event_loop::{Flow, Loop, TimerId, Token, Wake};
 pub use types::{Command, Event, Frame, Input, Row, State, SurfaceFlags, System, SystemKind, Text, TextFlags, WaitFlags};
 /// The raw bindings, for anything this crate does not wrap yet.

@@ -3,8 +3,10 @@ use crate::types::{Event, Frame, Input, Row, State, SurfaceFlags, System, System
 use crate::{Error, Result, ScreenId};
 use bread_sys as sys;
 use std::ffi::{c_char, c_int, CStr, CString};
+use std::cell::Cell;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::time::Duration;
 
 /// How the app presents itself to the firmware.
@@ -59,10 +61,14 @@ pub struct Presented {
 pub struct App {
     raw: NonNull<sys::BreadApp>,
     width: usize,
+    /// The input the last poll returned, for [`App::input_command`].
+    last_input: Option<sys::BrtInput>,
+    /// Cleared when the app closes: a [`crate::Braille`] asks the app's translator only while set.
+    pub(crate) open: Rc<Cell<bool>>,
     _thread_bound: PhantomData<*mut ()>,
 }
 
-fn last_error() -> Error {
+pub(crate) fn last_error() -> Error {
     let message = unsafe { CStr::from_ptr(sys::bread_app_error()) }.to_string_lossy().into_owned();
     Error(if message.is_empty() { "the Bread runtime failed".into() } else { message })
 }
@@ -100,7 +106,7 @@ impl App {
         let raw = sys::BreadAppOptions { name: name.as_ptr(), service_name: service.as_ptr(), activity: options.activity,
             width, flags: if options.widgets { sys::BREAD_APP_WIDGETS } else { 0 } };
         let raw = NonNull::new(unsafe { sys::bread_app_open(&raw) }).ok_or_else(last_error)?;
-        Ok(App { raw, width, _thread_bound: PhantomData })
+        Ok(App { raw, width, last_input: None, open: Rc::new(Cell::new(true)), _thread_bound: PhantomData })
     }
 
     /// The raw handle, for calls this crate does not wrap.
@@ -116,9 +122,36 @@ impl App {
         let mut input = sys::BrtInput::default();
         let ms = timeout.as_millis().min(i32::MAX as u128) as c_int;
         match check(unsafe { sys::bread_app_poll(self.raw(), ms, &mut input) })? {
-            0 => Ok(None),
-            _ => Ok(Input::from_sys(&input)),
+            0 => { self.last_input = None; Ok(None) }
+            _ => { self.last_input = Some(input); Ok(Input::from_sys(&input)) }
         }
+    }
+    /// What the input the last poll returned means in the firmware's keymap `context`
+    /// ("EditPrompt", "Container", "Prompt"...), from the key as it arrived: its command's name,
+    /// or `None` (also when that input was not a key). An editor can name a [`Input::Raw`] word
+    /// move this way, under `editing`, `edit_keys` and `raw_terminal` (bread-app-runtime 0.3-5).
+    pub fn input_command(&mut self, context: &str) -> Result<Option<String>> {
+        let Some(input) = self.last_input.filter(|i| i.kind == sys::BRT_INPUT_COMMAND || i.kind == sys::BRT_INPUT_RAW) else { return Ok(None) };
+        let context = cstring(context)?;
+        let mut buffer = [0 as c_char; 96];
+        let found = check(unsafe { sys::bread_app_input_command(self.raw(), &input, context.as_ptr(), buffer.as_mut_ptr(), buffer.len()) })?;
+        Ok((found == 1).then(|| unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_string_lossy().into_owned()))
+    }
+    /// The serial of the frame that was on the display when the input the last poll returned was
+    /// pressed (0 for [`Input::State`], or before any): a [`Input::Route`] names a cell of that
+    /// frame, so compare it with the [`App::frame_serial`] the app mapped (bread-app-runtime 0.3-5).
+    pub fn input_frame(&self) -> u64 { unsafe { sys::bread_app_input_frame(self.raw()) } }
+    /// Inputs and widget events dropped since the last call: keys typed during a focus or screen
+    /// change, a full queue, cells that could not be back-translated, events past the limit
+    /// (bread-app-runtime 0.3-5).
+    pub fn lost(&mut self) -> u64 { unsafe { sys::bread_app_lost(self.raw()) } }
+    /// The firmware's translation revision, which changes with the braille table, grade or
+    /// language. The first call also opts in: from then on a poll returns [`Input::State`] when it
+    /// changes, so anything translated or measured must be done again (bread-app-runtime 0.3-5).
+    pub fn translation_revision(&mut self) -> Result<u32> {
+        let mut revision = 0;
+        check(unsafe { sys::bread_app_translation_revision(self.raw(), &mut revision) })?;
+        Ok(revision)
     }
     /// What to wait on before polling again: the runtime's descriptors (readable, or as their
     /// `events` say), to wait on with the app's own, and how long until a poll is due without
@@ -151,7 +184,8 @@ impl App {
     pub fn surface(&mut self, view: u64, flags: SurfaceFlags) -> Result<()> {
         check(unsafe { sys::bread_app_surface(self.raw(), view, flags.bits()) }).map(drop)
     }
-    /// Draw the top screen, if it is a surface and the app is in the foreground.
+    /// Draw the top screen, if it is a surface and the app is in the foreground. Text that can
+    /// never be shown (over 65536 bytes) is an error (bread-app-runtime 0.3-5).
     pub fn present(&mut self, frame: &Frame) -> Result<Presented> {
         let mut owned = Default::default();
         let raw = frame.to_sys(self.width, &mut owned)?;
@@ -159,6 +193,9 @@ impl App {
         let shown = check(unsafe { sys::bread_app_present(self.raw(), &raw, &mut extent, &mut occupied) })? == 1;
         Ok(Presented { shown, extent, occupied })
     }
+    /// The serial of the last frame written to the display (0 before any): read it right after
+    /// [`App::present`] to name the frame a routing key will refer to (bread-app-runtime 0.3-5).
+    pub fn frame_serial(&self) -> u64 { unsafe { sys::bread_app_frame_serial(self.raw()) } }
     /// Speak now, interrupting other speech, from any screen while the app is in the foreground:
     /// false when it is not (nothing is queued).
     pub fn speak(&mut self, text: &str) -> Result<bool> {
@@ -194,6 +231,31 @@ impl App {
         let mut text = [0u32; 32];
         let count = check(unsafe { sys::bread_app_backtranslate(self.raw(), dots as u32, text.as_mut_ptr(), text.len()) })?;
         Ok(text[..count as usize].iter().filter_map(|&c| char::from_u32(c)).collect())
+    }
+    /// Cells (bit 0 dot 1 ... bit 7 dot 8) translated together, as typed with `raw_cells`: with the
+    /// table the firmware uses for the display, so the user's grade and language apply, or with
+    /// computer braille. Keep a capital or number sign, or the start of a contraction, with what
+    /// follows it (bread-app-runtime 0.3-5).
+    pub fn backtranslate_cells(&self, cells: &[u8], computer: bool) -> Result<String> {
+        let mut text = vec![0u32; cells.len() * 16 + 16];
+        let count = check(unsafe {
+            sys::bread_app_backtranslate_cells(self.raw(), cells.as_ptr(), cells.len(), computer as c_int, text.as_mut_ptr(), text.len())
+        })?;
+        Ok(text[..count as usize].iter().filter_map(|&c| char::from_u32(c)).collect())
+    }
+    /// The launch argument `key` for the current focus change, such as the file the file manager
+    /// opened the app with; `None` when there is none, or the app is not focused.
+    pub fn argument(&self, key: &str) -> Result<Option<String>> {
+        let key = cstring(key)?;
+        let mut buffer = vec![0u8; 4096];
+        loop {
+            match unsafe { sys::bread_app_argument(self.raw(), key.as_ptr(), buffer.as_mut_ptr().cast(), buffer.len()) } {
+                0 => return Ok(None),
+                r if r > 0 => return Ok(Some(unsafe { CStr::from_ptr(buffer.as_ptr().cast()) }.to_string_lossy().into_owned())),
+                _ if buffer.len() < 1 << 20 => buffer = vec![0u8; buffer.len() * 4],
+                _ => return Err(last_error()),
+            }
+        }
     }
     /// Go to the device's home screen.
     pub fn home(&mut self) -> Result<()> { check(unsafe { sys::bread_app_home(self.raw()) }).map(drop) }
@@ -417,6 +479,7 @@ impl App {
         app.close_now()
     }
     fn close_now(&mut self) -> Result<()> {
+        self.open.set(false);
         for _ in 0..200 {
             match unsafe { sys::bread_app_close(self.raw()) } {
                 0 => return Ok(()),

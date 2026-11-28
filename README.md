@@ -12,7 +12,12 @@ Reader 2.6.0) through Cellshock's `libbread-app.so`. Built on
     editor, the document reader, wait screens) and surfaces;
   - list rows and widgets (toggles, inline text fields, choices, status and progress rows);
   - drawing surfaces with `Frame` (translated text, panning, a cursor, a dot overlay);
-  - speech, toasts, and the firmware's translations.
+  - speech, toasts, and the firmware's translations;
+  - typing on a surface: untranslated cells to back-translate together, the firmware's names for
+    editing keys, frame serials to match routing keys to what was shown, and lost-input counts;
+  - launch arguments, such as the file the file manager opened the app with.
+- **`Braille`**: a line translated as the display shows it, with the cell each character starts and
+  the characters each cell belongs to, for an editor's cursor and routing keys.
 
   Labels take plain text or a firmware message id (`bread_app::text::CLOSE` and the rest), which
   the firmware shows and speaks in the device's language. Failures are `Result`s carrying the
@@ -78,7 +83,7 @@ The runtime pumps the firmware from `bread_app_poll`. Between turns, `Loop` slee
 something happens: it waits on the runtime's descriptors (`App::poll_fds`: a wake-up descriptor the
 firmware's key thread and callbacks signal, and the D-Bus connections) together with the watched
 ones, until the earliest of its timers and the runtime's own next deadline, and then polls with
-zero. An idle app doesn't wake at all. This needs bread-app-runtime 0.3-5.
+zero. An idle app doesn't wake at all. This needs bread-app-runtime 0.3-7.
 
 ## Testing
 

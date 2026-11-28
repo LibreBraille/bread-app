@@ -75,7 +75,7 @@ package:
   license: MIT
   reboot-required: true
   depends:
-    - bread-app-runtime >= 0.3-5
+    - bread-app-runtime >= 0.3-7
     - bread-menuext >= 0.3-2
   targets: [braille-reader-2.6.0, nls-ereader-3.0.1, nls-ereader-3.1.0]
 
@@ -92,7 +92,7 @@ pipeline:
   - uses: boot
 ```
 
-- `bread-app-runtime >= 0.3-5`: bread-app needs it.
+- `bread-app-runtime >= 0.3-7`: bread-app needs it.
 - `bread-menuext >= 0.3-2`: its launcher passes the app's D-Bus name and name, which
   `Options::from_env` reads.
 - `boot` starts the app at boot; `with: {start: menu}` leaves that to the menu, where Baker
