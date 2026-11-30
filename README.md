@@ -15,14 +15,22 @@ Reader 2.6.0) through Cellshock's `libbread-app.so`. Built on
   - speech, toasts, and the firmware's translations;
   - typing on a surface: untranslated cells to back-translate together, the firmware's names for
     editing keys, frame serials to match routing keys to what was shown, and lost-input counts;
-  - launch arguments, such as the file the file manager opened the app with.
+  - launch arguments, such as the file the file manager opened the app with;
+  - the firmware's document editor, the stock text and braille editors' own (`App::doc` and the
+    `doc_*` calls: text, cursor, selection, find and replace, clipboard, bookmarks, BRF pages), and
+    six-key entry on QWERTY models (`App::perkins`), from bread-app-runtime 0.4-1;
+  - the stock editors' file picker (`App::pick_file` with a `Pick`: open, folder or save, with
+    the browser's menu and encodings; the answer is a `Picked`), and the firmware's file rules
+    (`file_name`, `storage`, `file_sort`, `file_alias`), from 0.4-2;
+  - device facts (`App::device`) and the firmware's encodings (`App::encodings`), from 0.4-3.
 - **`Braille`**: a line translated as the display shows it, with the cell each character starts and
   the characters each cell belongs to, for an editor's cursor and routing keys.
 
   Labels take plain text or a firmware message id (`bread_app::text::CLOSE` and the rest), which
   the firmware shows and speaks in the device's language. Failures are `Result`s carrying the
   runtime's message.
-- **`Event`** (widget screens: activated, back, closed, answered, focused, menu) and **`Input`**
+- **`Event`** (widget screens: activated, back, closed, answered, focused, menu; a document's
+  changed state and cursor; a picker's renamed or deleted file) and **`Input`**
   (surfaces: commands, typed text, routing keys, raw keys, and `State`, meaning "draw the top
   surface again").
 - **`Loop`**: runs the app with one-shot and repeating timers and watched file descriptors, and
