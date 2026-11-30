@@ -137,7 +137,8 @@ pub enum Event {
     Answered { screen: ScreenId, id: u32, value: i32 },
     /// The row now focused on the display: its id, and its index.
     Focused { screen: ScreenId, id: u32, index: Option<usize> },
-    /// The context-menu key, on the focused row (index `None` on an empty screen).
+    /// The context-menu key, on the focused row (index `None` on an empty screen); in a document
+    /// ([`crate::App::doc`]), id 0 with the cursor as `index`.
     Menu { screen: ScreenId, id: u32, index: Option<usize> },
     /// A key the screen takes ([`crate::App::keys`]): the focused row's id (0 when none) and the
     /// key's code as the firmware gives it.
@@ -145,6 +146,13 @@ pub enum Event {
     /// A system question's answer ([`crate::App::system`]): 1 (the first answer), 0 (the second,
     /// or closed), -1 (the centre refused it).
     System { id: u32, answer: i32 },
+    /// A document's unsaved state changed ([`crate::App::doc`]).
+    Changed { screen: ScreenId, changed: bool },
+    /// A document's cursor after a key moved it, in code points; only the latest is kept.
+    Cursor { screen: ScreenId, position: usize },
+    /// A file picker renamed or deleted a file or folder: read it with
+    /// [`crate::App::file_change`] before the next poll.
+    FileChanged { screen: ScreenId },
 }
 impl Event {
     pub(crate) fn from_sys(e: &sys::BreadEvent) -> Option<Event> {
@@ -159,6 +167,9 @@ impl Event {
             sys::BREAD_EVENT_MENU => Event::Menu { screen, id: e.row, index },
             sys::BREAD_EVENT_KEY => Event::Key { screen, id: e.row, code: e.value as u32 },
             sys::BREAD_EVENT_SYSTEM => Event::System { id: e.row, answer: e.value },
+            sys::BREAD_EVENT_CHANGED => Event::Changed { screen, changed: e.value != 0 },
+            sys::BREAD_EVENT_CURSOR => Event::Cursor { screen, position: e.value.max(0) as usize },
+            sys::BREAD_EVENT_FILE => Event::FileChanged { screen },
             _ => return None,
         })
     }
@@ -274,6 +285,10 @@ mod tests {
         assert_eq!(Event::from_sys(&e), Some(Event::Focused { screen: ScreenId(5), id: 7, index: None }));
         let e = sys::BreadEvent { kind: sys::BREAD_EVENT_CLOSED, screen: 8, row: 0, value: 1 };
         assert_eq!(Event::from_sys(&e), Some(Event::Closed { screen: ScreenId(8), timed_out: true }));
+        let e = sys::BreadEvent { kind: sys::BREAD_EVENT_CURSOR, screen: 3, row: 0, value: 42 };
+        assert_eq!(Event::from_sys(&e), Some(Event::Cursor { screen: ScreenId(3), position: 42 }));
+        let e = sys::BreadEvent { kind: sys::BREAD_EVENT_FILE, screen: 4, row: sys::BREAD_FILE_DELETED as u32, value: 0 };
+        assert_eq!(Event::from_sys(&e), Some(Event::FileChanged { screen: ScreenId(4) }));
         let mut i = sys::BrtInput { kind: sys::BRT_INPUT_COMMAND, command: sys::BRT_COMMAND_BACK, ..Default::default() };
         assert_eq!(Input::from_sys(&i), Some(Input::Command(Command::Back)));
         i = sys::BrtInput { kind: sys::BRT_INPUT_TEXT, value: 'k' as u32, ..Default::default() };

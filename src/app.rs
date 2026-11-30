@@ -72,11 +72,11 @@ pub(crate) fn last_error() -> Error {
     let message = unsafe { CStr::from_ptr(sys::bread_app_error()) }.to_string_lossy().into_owned();
     Error(if message.is_empty() { "the Bread runtime failed".into() } else { message })
 }
-fn check(result: c_int) -> Result<c_int> { if result < 0 { Err(last_error()) } else { Ok(result) } }
-fn cstring(s: &str) -> Result<CString> { CString::new(s).map_err(|_| Error(format!("text contains a NUL byte: {s:?}"))) }
+pub(crate) fn check(result: c_int) -> Result<c_int> { if result < 0 { Err(last_error()) } else { Ok(result) } }
+pub(crate) fn cstring(s: &str) -> Result<CString> { CString::new(s).map_err(|_| Error(format!("text contains a NUL byte: {s:?}"))) }
 
 /// Text the runtime fills in like `snprintf` (it returns the full length): retried at that length.
-fn read_text(mut fill: impl FnMut(*mut c_char, usize) -> c_int) -> Result<String> {
+pub(crate) fn read_text(mut fill: impl FnMut(*mut c_char, usize) -> c_int) -> Result<String> {
     let mut buffer = vec![0u8; 256];
     loop {
         let length = check(fill(buffer.as_mut_ptr().cast(), buffer.len()))? as usize;
