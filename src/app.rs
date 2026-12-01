@@ -324,7 +324,8 @@ impl App {
     pub fn value_text(&self, screen: ScreenId) -> Result<String> {
         read_text(|buffer, size| unsafe { sys::bread_app_value_text(self.raw(), screen.0, buffer, size) })
     }
-    /// The firmware's form: add widgets to `screen`, then it shows `confirm` and `cancel` rows.
+    /// The firmware's form: add widgets to `screen`, and action rows with [`App::insert_row`]
+    /// (bread-app-runtime 0.4-5), then it shows `confirm` and `cancel` rows.
     pub fn form<'a>(&mut self, screen: ScreenId, title: impl Into<Text<'a>>, confirm: impl Into<Text<'a>>, cancel: impl Into<Text<'a>>) -> Result<()> {
         let (t, y, n) = (title.into().c()?, confirm.into().c()?, cancel.into().c()?);
         check(unsafe { sys::bread_app_form(self.raw(), screen.0, t.as_ptr(), y.as_ptr(), n.as_ptr()) }).map(drop)
@@ -355,6 +356,9 @@ impl App {
         let text = text.into().c()?;
         check(unsafe { sys::bread_app_label(self.raw(), screen.0, index, text.as_ptr()) }).map(drop)
     }
+    /// Insert an action row at `index`. On a [`App::form`] (bread-app-runtime 0.4-5) it goes among
+    /// the widgets, before the confirm and cancel rows: Enter on it is [`Event::Activated`] and
+    /// the form stays open.
     pub fn insert_row(&mut self, screen: ScreenId, index: usize, row: Row) -> Result<()> {
         let label = row.label.c()?;
         check(unsafe { sys::bread_app_insert_row(self.raw(), screen.0, index, row.id, label.as_ptr()) }).map(drop)
