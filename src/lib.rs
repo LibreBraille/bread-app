@@ -1,5 +1,5 @@
 //! Safe Rust for the Bread SDK: apps on HumanWare braille readers (NLS eReader 3.1, Braille Reader
-//! 2.6) through Cellshock's `libbread-app.so`.
+//! 2.6) through bread-sdk's `libbread-app.so`.
 //!
 //! [`App`] owns the app: its screens (the firmware's own lists, widgets and dialogs, or surfaces
 //! the app draws), speech, and its input. [`Loop`] runs it, with timers and file descriptors
