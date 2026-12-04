@@ -1,7 +1,7 @@
 # bread-app
 
 Safe Rust for the **Bread SDK**: apps on HumanWare braille readers (NLS eReader 3.1.0, Braille
-Reader 2.6.0) through Cellshock's `libbread-app.so`. Built on
+Reader 2.6.0) through bread-sdk's `libbread-app.so`. Built on
 [bread-sys](https://github.com/LibreBraille/bread-sys); screens composed from these pieces come in
 `bread-ui`.
 
